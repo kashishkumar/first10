@@ -62,7 +62,7 @@ Model = Literal[
     "google/gemini-4-neon",
     "google/gemini-helium",
 ]
-DEFAULT_MODEL: Model = "anthropic/claude-sonnet-5.6"
+DEFAULT_MODEL: Model = "anthropic/claude-opus-5.6"
 FAST_MODEL: Model = "anthropic/claude-haiku-5.5"
 
 Signal = Literal[
