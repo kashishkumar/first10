@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1440 900" preserveAspectRatio="none" fill="none">
+  <defs>
+    <path id="west" d="M-120 70C140 50 103 210 215 245S332 365 218 421S165 541 260 630S161 806 365 930"/>
+    <path id="east" d="M1520 42C1390 247 1242 145 1273 302S1054 471 1175 558S1422 555 1331 755S1259 890 1267 957"/>
+    <g id="ridge">
+      <use xlink:href="#west"/><use xlink:href="#west" transform="translate(-15 12)"/><use xlink:href="#west" transform="translate(-30 24)"/>
+      <use xlink:href="#east"/><use xlink:href="#east" transform="translate(16 12)"/><use xlink:href="#east" transform="translate(32 24)"/>
+    </g>
+    <g id="pin"><circle r="33" stroke="#ed592d" opacity=".24"/><circle r="21" fill="#ef4b21" opacity=".09"/>
+      <circle r="8" fill="#e84921" stroke="#fff" stroke-width="3"/></g>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".95" fill="#aa9c86" opacity=".45"/></pattern>
+  </defs>
+  <rect width="1440" height="900" fill="url(#dots)"/>
+  <g stroke="#d3c8b4" stroke-width="1.2" opacity=".78">
+    <use xlink:href="#ridge"/>
+    <use xlink:href="#west" x="-45" y="36"/><use xlink:href="#west" x="-60" y="48"/><use xlink:href="#west" x="-75" y="60"/>
+    <use xlink:href="#east" x="48" y="36"/><use xlink:href="#east" x="64" y="48"/><use xlink:href="#east" x="80" y="60"/>
+    <use xlink:href="#west" x="-90" y="72"/><use xlink:href="#west" x="-105" y="84"/><use xlink:href="#west" x="-120" y="96"/>
+    <use xlink:href="#east" x="96" y="72"/><use xlink:href="#east" x="112" y="84"/><use xlink:href="#east" x="128" y="96"/>
+    <use xlink:href="#west" x="-135" y="108"/><use xlink:href="#west" x="-150" y="120"/><use xlink:href="#west" x="-165" y="132"/>
+    <use xlink:href="#east" x="144" y="108"/><use xlink:href="#east" x="160" y="120"/><use xlink:href="#east" x="176" y="132"/>
+    <use xlink:href="#west" x="-180" y="144"/><use xlink:href="#west" x="-195" y="156"/><use xlink:href="#west" x="-210" y="168"/>
+    <use xlink:href="#east" x="192" y="144"/><use xlink:href="#east" x="208" y="156"/><use xlink:href="#east" x="224" y="168"/>
+    <use xlink:href="#west" x="-225" y="180"/><use xlink:href="#west" x="-240" y="192"/><use xlink:href="#west" x="-255" y="204"/>
+    <use xlink:href="#east" x="240" y="180"/><use xlink:href="#east" x="256" y="192"/><use xlink:href="#east" x="272" y="204"/>
+    <use xlink:href="#west" x="-270" y="216"/><use xlink:href="#west" x="-285" y="228"/><use xlink:href="#west" x="-300" y="240"/>
+    <use xlink:href="#east" x="288" y="216"/><use xlink:href="#east" x="304" y="228"/><use xlink:href="#east" x="320" y="240"/>
+  </g>
+  <path stroke="#e84921" stroke-width="1.6" stroke-dasharray="4 6" d="M-40 640Q215 520 188 332T490 95M1040 870Q1040 679 1255 560T1460 145"/>
+  <use xlink:href="#pin" x="188" y="332"/><use xlink:href="#pin" x="1255" y="560"/>
+  <g fill="#ef582a"><circle cx="96" cy="552" r="4"/><circle cx="1393" cy="430" r="4"/></g>
+</svg>
