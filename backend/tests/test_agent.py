@@ -270,7 +270,7 @@ def web_result(request: httpx.Request) -> httpx.Response:
             *[{"url": f"{root}{i}"} for i in range(2, 6)],
         ]
     else:
-        rows = [{"url": body["urls"][0], "full_content": reddit(QUOTE)}]
+        rows = [{"url": url, "full_content": reddit(QUOTE)} for url in body["urls"]]
     return httpx.Response(200, json={"results": rows})
 
 
@@ -854,4 +854,4 @@ def test_repeated_calls_cannot_escape_source_or_reset_budget(monkeypatch):
             assert len(r.leads) == 1 and len(r.requested) == 3
 
     asyncio.run(go())
-    assert Counter(calls) == {"/v1/search": 2, "/v1/extract": 3}
+    assert Counter(calls) == {"/v1/search": 2, "/v1/extract": 2}

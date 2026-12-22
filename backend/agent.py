@@ -25,8 +25,11 @@ from deepagents.profiles import (
 )
 from langchain.agents.middleware import (
     ModelCallLimitMiddleware,
+    ModelRequest,
+    ModelResponse,
     ToolCallRequest,
     before_model,
+    wrap_model_call,
     wrap_tool_call,
 )
 from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
@@ -60,6 +63,7 @@ Model = Literal[
     "google/gemini-helium",
 ]
 DEFAULT_MODEL: Model = "anthropic/claude-sonnet-5.6"
+FAST_MODEL: Model = "anthropic/claude-haiku-5.5"
 
 Signal = Literal[
     "asks_for_solution",
@@ -799,9 +803,21 @@ class Researcher:
         return json.dumps(
             {
                 "startup": self.run.context,
-                "profile": plan.profile.model_dump(),
+                "profile": {
+                    "problem_statement": plan.profile.problem_statement,
+                    "segments": [
+                        {
+                            "id": s.id,
+                            "label": s.label,
+                            "buyer": s.buyer,
+                            "user": s.user,
+                            "pain": s.pain,
+                        }
+                        for s in plan.profile.segments
+                    ],
+                },
                 "candidates": [
-                    {"id": i, "title": p.title, "preview": " ".join(p.excerpts)[:400]}
+                    {"id": i, "title": p.title, "preview": " ".join(p.excerpts)[:280]}
                     for i, p in self.candidates.items()
                 ],
             }
@@ -827,37 +843,42 @@ class Researcher:
             self.finished = True
             return "No eligible candidates. Check your IDs or stop."
         self.run.emit("progress", {"reading": [p.url for p in selected.values()]})
-        async with asyncio.TaskGroup() as group:
-            for i, page in selected.items():
-                group.create_task(self._read(i, page))
+        uncached = [
+            (i, page)
+            for i, page in selected.items()
+            if canonical(page.url) not in self.cached
+        ]
+        extracted_by_key: dict[str, Page] = {}
+        if uncached:
+            results = await self.run._post(
+                "/v1/extract",
+                {
+                    "urls": [page.url for _, page in uncached],
+                    "advanced_settings": {"full_content": True},
+                },
+            )
+            for item in results:
+                extracted_by_key.setdefault(canonical(item.url), item)
+        for i, page in selected.items():
+            key = canonical(page.url)
+            post = self.cached.get(key)
+            if not post and (raw := extracted_by_key.get(key)):
+                raw.publish_date = raw.publish_date or page.publish_date
+                raw.url = page.url
+                post = isolate(raw)
+            if post and not EXCLUDED.search(post.text):
+                self.posts[i] = post
+                self.run.pre_embed(key, post.text)
+            else:
+                self.run.emit("progress", {"rejected": page.url})
         extracted = [
-            {"id": i, "text": self.posts[i].text[:4000]}
+            {"id": i, "text": self.posts[i].text[:3000]}
             for i in selected
             if i in self.posts
         ]
         if not extracted:
             self.finished = True
         return json.dumps(extracted)
-
-    async def _read(self, i: int, page: Page) -> None:
-        key = canonical(page.url)
-        post = self.cached.get(key)
-        if not post:
-            results = await self.run._post(
-                "/v1/extract",
-                {"urls": [page.url], "advanced_settings": {"full_content": True}},
-            )
-            for extracted in results:
-                if canonical(extracted.url) == key:
-                    extracted.publish_date = extracted.publish_date or page.publish_date
-                    extracted.url = page.url
-                    post = isolate(extracted)
-                    break
-        if post and not EXCLUDED.search(post.text):
-            self.posts[i] = post
-            self.run.pre_embed(key, post.text)
-        else:
-            self.run.emit("progress", {"rejected": page.url})
 
     async def save_lead(self, candidate_id: int, verdict: Verdict) -> str:
         """Submit one extracted candidate's verified signals, segment and specific question."""
@@ -967,6 +988,23 @@ def build_agent(research: Research, model: Model):
             research.active -= 1
             log.info("planner task end %s active=%d", name, research.active)
 
+    primary_llm = ChatOpenRouter(model=model, max_tokens=2200)
+    fast_llm = (
+        primary_llm
+        if model == FAST_MODEL
+        else ChatOpenRouter(model=FAST_MODEL, max_tokens=400)
+    )
+
+    @wrap_model_call
+    async def route_planner(
+        request: ModelRequest,
+        handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
+    ) -> ModelResponse:
+        # Use the chosen model to build the plan, then a fast model for fixed task dispatch.
+        if research.plan is not None and fast_llm is not primary_llm:
+            return await handler(request.override(model=fast_llm))
+        return await handler(request)
+
     subagents: list[SubAgent] = []
     for name in SLOTS:
         worker = Researcher(research, name)
@@ -981,6 +1019,19 @@ def build_agent(research: Research, model: Model):
 
             return finish_researcher
 
+        def make_route(bound_worker: Researcher):
+            @wrap_model_call
+            async def route_researcher(
+                request: ModelRequest,
+                handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
+            ) -> ModelResponse:
+                # Fast model for search_web/snippet triage; chosen model for full post qualification.
+                if not bound_worker.read_ids and fast_llm is not primary_llm:
+                    return await handler(request.override(model=fast_llm))
+                return await handler(request)
+
+            return route_researcher
+
         subagents.append(
             SubAgent(
                 name=name,
@@ -989,18 +1040,20 @@ def build_agent(research: Research, model: Model):
                 tools=[worker.search_web, worker.extract_pages, worker.save_lead],
                 middleware=[
                     files,
+                    make_route(worker),
                     make_finish(worker),
                     ModelCallLimitMiddleware(run_limit=6, exit_behavior="error"),
                 ],  # pyright: ignore[reportArgumentType]  # Invariant middleware state in Deep Agents.
             )
         )
     return create_deep_agent(
-        model=ChatOpenRouter(model=model, max_tokens=2600),
+        model=primary_llm,
         tools=[research.save_plan],
         system_prompt=PROMPT,
         subagents=subagents,
         middleware=[  # pyright: ignore[reportArgumentType]  # Invariant built-in middleware state types.
             files,
+            route_planner,
             require_assignments,
             finish_after_tasks,
             ModelCallLimitMiddleware(run_limit=5),

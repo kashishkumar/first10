@@ -8,7 +8,7 @@ Choose three distinct web sources for this customer. Use only sites where we can
 - reddit.com for broad discovery across communities. Include this.
 - reddit.com/r/NAME for a specific, active subreddit where these customers ask for help. For niche audiences pick two distinct relevant subreddits alongside broad discovery.
 - news.ycombinator.com for Ask HN developer and founder questions, github.com for developer issues and discussions, agingcare.com for family caregiving questions.
-Include a specialist site when relevant. Explain each choice briefly. Name one skipped source and why.
+Include a specialist site when relevant. Keep each reason under 8 words. Name one skipped source and why.
 
 Write two different 4-9 word natural-language queries per web source in the customer's voice. Mix explicit requests for advice with complaints about current workarounds. Keep queries specific to the problem and industry. Omit site filters. Keep profile and reasons terse.
 
