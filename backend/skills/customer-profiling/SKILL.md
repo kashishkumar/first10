@@ -1,11 +1,7 @@
 ---
 name: customer-profiling
-description: Work out who has the problem a startup solves. Use first, before choosing sources.
+description: Propose testable customer groups sharing a problem.
 ---
-From the startup description, decide:
-- buyer: who pays. user: who uses it. They can differ.
-- pains: 2-4 concrete situations, not abstract needs.
-- alternatives: what they use today, including spreadsheets, group chats and doing nothing.
-- vocabulary: words they would type in a post. Use their words, not marketing words.
-
-Pick one narrow customer when the description is broad.
+Write a single concrete problem_statement in the customer's voice. Describe the work that goes wrong. Omit the proposed product, stage and company details.
+Propose two or three distinct segments, four only when essential. Give each a stable short lowercase id and label, buyer, user, specific pain, current workaround, 2-3 vocabulary phrases and likely communities. Separate segments by workflow or pain, even when they share a forum. Respect any audience constraint. Keep every field terse (3-8 words each).
+Only describe public workflow patterns. Never copy names, contacts, URLs, traction, customer counts, financial details, private quotes or other sensitive details from the founder into ANY plan field.

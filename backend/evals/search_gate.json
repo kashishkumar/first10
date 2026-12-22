@@ -1,0 +1,71 @@
+{
+  "date_pt": "2026-12-21",
+  "model": "anthropic/claude-sonnet-5.6",
+  "provider": "Parallel",
+  "x_status": "X unavailable",
+  "result": "pass",
+  "method": "Live CLI runs with IND-164 loaded. Manually checked relevance after author and quote verification. URLs use the original Parallel search variants for rechecking. Two ideas needed at least three relevant posts each.",
+  "runs": [
+    {
+      "id": "agents",
+      "status": "partial",
+      "sources": [
+        "x.com",
+        "reddit.com",
+        "reddit.com/r/AI_Agents",
+        "github.com"
+      ],
+      "first_lead_s": 8.22,
+      "total_s": 13.81,
+      "emitted": 4,
+      "relevant": 4,
+      "verified_urls": [
+        "https://www.reddit.com/r/AI_Agents/comments/1ueczcu/how_are_you_testing_your_agents_before_deploying",
+        "https://www.reddit.com/r/AI_Agents/comments/1y8n9kp/how_do_you_test_an_agent_before_you_let_it_touch/",
+        "https://github.com/google/adk-python/issues/4193",
+        "https://www.reddit.com/r/copilotstudio/comments/1tb0p6l/how_do_you_actually_test_a_copilot_studio_agent"
+      ],
+      "note": "One additional qualification call failed."
+    },
+    {
+      "id": "restaurant",
+      "status": "partial",
+      "sources": [
+        "x.com",
+        "reddit.com",
+        "reddit.com/r/restaurantowners",
+        "reddit.com/r/KitchenConfidential"
+      ],
+      "first_lead_s": 8.64,
+      "total_s": 9.43,
+      "emitted": 4,
+      "relevant": 4,
+      "verified_urls": [
+        "https://www.reddit.com/r/restaurantowners/comments/1qsm9my/need_your_expertise_opinion_7shiftsscheduling?sort=new",
+        "https://www.reddit.com/r/BarOwners/comments/1y7fam7/moving_off_the_group_chat_schedule_photo_what?sort=new",
+        "https://www.reddit.com/r/restaurantowners/comments/1ud4jzn/scheduling?sort=comments",
+        "https://www.reddit.com/r/smallbusiness/comments/1w6tr5p/whats_the_best_restaurant_scheduling_software_for"
+      ],
+      "note": "Three restaurant cases and a bar owner asking for restaurant scheduling software."
+    },
+    {
+      "id": "eldercare",
+      "status": "partial",
+      "sources": [
+        "x.com",
+        "agingcare.com",
+        "reddit.com/r/AgingParents",
+        "reddit.com"
+      ],
+      "first_lead_s": 10.8,
+      "total_s": 11.59,
+      "emitted": 2,
+      "relevant": 1,
+      "verified_urls": [
+        "https://www.reddit.com/r/CaregiverSupport/comments/1ricuz1/how_are_you_and_your_siblings_coordinating_care/"
+      ],
+      "excluded_url": "https://www.reddit.com/r/AgingParents/comments/1vq7mre/do_you_keep_notes_to_stay_organized/",
+      "note": "No clear sibling coordination need in the second result."
+    }
+  ]
+}

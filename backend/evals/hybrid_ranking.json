@@ -1,0 +1,167 @@
+{
+  "date_pt": "2026-12-21",
+  "model": "anthropic/claude-sonnet-5.6",
+  "embedding_model": "openai/text-embedding-3-small",
+  "providers": [
+    "Parallel",
+    "OpenRouter"
+  ],
+  "x_status": "X unavailable",
+  "verification": "Re-extracted source variants and rechecked the authors, 35 quotes, segment IDs and final scores for all 10 emitted posts. The scores use the recorded similarity and the original 50/30/20 weights. No tuning. Review notes are qualitative, not human labels.",
+  "runs": [
+    {
+      "id": "agents",
+      "status": "partial",
+      "sources": [
+        "x.com",
+        "reddit.com",
+        "reddit.com/r/AI_Agents",
+        "github.com"
+      ],
+      "queries_per_segment": {
+        "builders": 4,
+        "support": 4
+      },
+      "first_lead_s": 10.93,
+      "total_s": 13.48,
+      "emitted": 2,
+      "full_scores": 2,
+      "review": "The author testing changes against real data describes time spent on replays. This ranks above a general question about testing reliability. Both posts also appeared in the earlier search gate.",
+      "results": [
+        {
+          "source_url": "https://www.reddit.com/r/AI_Agents/comments/1y8n9kp/how_do_you_test_an_agent_before_you_let_it_touch/",
+          "segment_id": "builders",
+          "score": 64,
+          "explicit": 85,
+          "semantic": 58.424247120556196,
+          "context": 20,
+          "quote_count": 5
+        },
+        {
+          "source_url": "https://www.reddit.com/r/LLMDevs/comments/1wbsoa9/how_are_you_testing_ai_agents_before_putting_them/",
+          "segment_id": null,
+          "score": 38,
+          "explicit": 40,
+          "semantic": 60.618365461505796,
+          "context": 0,
+          "quote_count": 2
+        }
+      ]
+    },
+    {
+      "id": "restaurant",
+      "status": "partial",
+      "sources": [
+        "x.com",
+        "reddit.com",
+        "reddit.com/r/restaurantowners",
+        "reddit.com/r/Restaurant_Managers"
+      ],
+      "queries_per_segment": {
+        "owners": 4,
+        "managers": 4
+      },
+      "first_lead_s": 9.98,
+      "total_s": 12.16,
+      "emitted": 3,
+      "full_scores": 3,
+      "review": "The owner evaluating paid options ranks above recurring schedule conflicts and a general manager question. The last post refers to a past March schedule, so recheck whether they still need help before using it in a demo.",
+      "results": [
+        {
+          "source_url": "https://www.reddit.com/r/restaurantowners/comments/1qsm9my/need_your_expertise_opinion_7shiftsscheduling/",
+          "segment_id": "owners",
+          "score": 56,
+          "explicit": 60,
+          "semantic": 45.580730233418336,
+          "context": 60,
+          "quote_count": 5
+        },
+        {
+          "source_url": "https://www.reddit.com/r/restaurantowners/comments/1ud4jzn/scheduling/",
+          "segment_id": null,
+          "score": 46,
+          "explicit": 60,
+          "semantic": 52.31958609566429,
+          "context": 0,
+          "quote_count": 3
+        },
+        {
+          "source_url": "https://www.reddit.com/r/Restaurant_Managers/comments/1qr3y9p/a_brand_new_restaurant_manager/",
+          "segment_id": "managers",
+          "score": 36,
+          "explicit": 40,
+          "semantic": 40.77929967403411,
+          "context": 20,
+          "quote_count": 3
+        }
+      ]
+    },
+    {
+      "id": "eldercare",
+      "status": "partial",
+      "sources": [
+        "x.com",
+        "reddit.com",
+        "reddit.com/r/AgingParents",
+        "agingcare.com"
+      ],
+      "queries_per_segment": {
+        "primary": 3,
+        "remote": 2,
+        "medical": 3
+      },
+      "first_lead_s": 10.45,
+      "total_s": 12.73,
+      "emitted": 5,
+      "full_scores": 5,
+      "review": "The strongest post gives specific hours spent on shared tasks. The lowest-ranked request is about family visits, with sibling involvement unclear. Exclude it when counting clear sibling matches.",
+      "results": [
+        {
+          "source_url": "https://www.reddit.com/r/AgingParents/comments/1x23fxj/division_of_responsibility_among_siblings/",
+          "segment_id": "primary",
+          "score": 74,
+          "explicit": 100,
+          "semantic": 66.27517561168938,
+          "context": 20,
+          "quote_count": 5
+        },
+        {
+          "source_url": "https://www.reddit.com/r/CaregiverSupport/comments/1ricuz1/how_are_you_and_your_siblings_coordinating_care/",
+          "segment_id": "medical",
+          "score": 55,
+          "explicit": 60,
+          "semantic": 70.83005482306284,
+          "context": 20,
+          "quote_count": 4
+        },
+        {
+          "source_url": "https://www.agingcare.com/questions/does-anyone-else-feel-like-helping-your-parents-from-a-distance-becomes-a-second-job-499720.htm",
+          "segment_id": "remote",
+          "score": 50,
+          "explicit": 55,
+          "semantic": 61.17902336252629,
+          "context": 20,
+          "quote_count": 3
+        },
+        {
+          "source_url": "https://www.agingcare.com/questions/siblings-caring-for-aging-dad-cant-meet-in-person-or-electronically-text-threads-get-way-too-long-fo-499377.htm",
+          "segment_id": null,
+          "score": 49,
+          "explicit": 60,
+          "semantic": 64.40484567033977,
+          "context": 0,
+          "quote_count": 3
+        },
+        {
+          "source_url": "https://www.reddit.com/r/AgingParents/comments/1ex5hig/calendarfamily_communications_app_recommendations/",
+          "segment_id": null,
+          "score": 36,
+          "explicit": 40,
+          "semantic": 54.16509927858022,
+          "context": 0,
+          "quote_count": 2
+        }
+      ]
+    }
+  ]
+}
