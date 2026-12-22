@@ -1,10 +1,12 @@
 import asyncio
 import logging
 import os
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Annotated
+from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
@@ -67,12 +69,123 @@ tasks: set[asyncio.Task[None]] = set()
 capacity = asyncio.BoundedSemaphore(3)
 
 
+PROSPECTS_PER_SEGMENT = 3
+
+
+class Person(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+    url: str
+    description: str = ""
+
+
+class People(BaseModel):
+    entities: list[Person]
+
+
+def headline(description: str) -> str:
+    """Parallel returns the LinkedIn record as "Title: X | Company Name: Y | ..."."""
+    parts: list[str] = []
+    for key in ("Title", "Company Name"):
+        match = re.search(rf"(?:^|\| ){key}: ([^|]+)", description)
+        value = match[1].strip() if match else ""
+        if value and value.lower() not in ("self-employed", "freelance"):
+            parts.append(value)
+    return " · ".join(parts)
+
+
+def details(description: str) -> dict[str, str]:
+    """Location, start date and audience from Parallel's "Position: ... | Follower Count: N" fields."""
+    found: dict[str, str] = {}
+    position = re.search(r"(?:^|\| )Position: ([^|]+)", description)
+    if position and (dated := re.search(r"\b(\d{4})-(\d{2})-\d{2}\s+(.*)$", position[1].strip())):
+        found["since"] = f"{dated[1]}-{dated[2]}"
+        if location := dated[3].strip():
+            found["location"] = location[:80]
+    followers = re.search(r"(?:^|\| )Follower Count: (\d+)", description)
+    if followers:
+        found["followers"] = followers[1]
+    return found
+
+
+async def find_prospects(profile: agent.Profile) -> list[dict[str, object]]:
+    """People who fit each buyer. They have not posted, so they are never leads."""
+    async with httpx.AsyncClient(
+        base_url="https://api.parallel.ai",
+        headers={
+            "x-api-key": os.environ["PARALLEL_API_KEY"],
+            "parallel-beta": "findall-2025-09-15",
+        },
+        timeout=10,
+    ) as http:
+
+        async def search(segment: agent.Segment) -> list[Person]:
+            response = await http.post(
+                "/v1beta/findall/entity-search",
+                json={
+                    "entity_type": "people",
+                    "objective": f"{segment.buyer} ({segment.label})",
+                    "match_limit": 10,
+                },
+            )
+            response.raise_for_status()
+            return People.model_validate_json(response.content).entities
+
+        results = await asyncio.gather(
+            *(search(s) for s in profile.segments), return_exceptions=True
+        )
+    seen: set[str] = set()
+    prospects: list[dict[str, object]] = []
+    for segment, people in zip(profile.segments, results, strict=True):
+        if isinstance(people, BaseException):
+            log.error("People search failed: %s", type(people).__name__)
+            continue
+        kept = 0
+        for person in people:
+            url = urlsplit(person.url)
+            role = headline(person.description)
+            if (
+                kept == PROSPECTS_PER_SEGMENT
+                or not role
+                or person.url in seen
+                or url.scheme != "https"
+                or url.netloc.removeprefix("www.") != "linkedin.com"
+                or not url.path.startswith("/in/")
+            ):
+                continue
+            seen.add(person.url)
+            kept += 1
+            prospects.append(
+                {
+                    "segment_id": segment.id,
+                    "name": person.name,
+                    "headline": role,
+                    "url": person.url,
+                    **details(person.description),
+                }
+            )
+    return prospects
+
+
 async def research(session_id: str, request: ResearchRequest, stream: Stream) -> None:
     profile: object = None
     sources: list[dict[str, object]] = []
     queries: list[dict[str, object]] = []
     writes: list[asyncio.Task[None]] = []
+    prospects: list[dict[str, object]] = []
+    lookups: list[asyncio.Task[None]] = []
     accepting_events = True
+
+    async def add_prospects(data: object) -> None:
+        try:
+            found = await find_prospects(agent.Profile.model_validate(data))
+        except Exception as exc:  # noqa: BLE001 - optional, so it must never fail the run
+            log.error("People search failed: %s", type(exc).__name__)
+            found = []
+        if not found:
+            stream.emit("progress", {"message": "People search returned no one"})
+        prospects.extend(found)
+        for prospect in found:
+            stream.emit("prospect", prospect)
 
     def emit(kind: str, data: dict[str, object]) -> None:
         nonlocal profile
@@ -85,6 +198,7 @@ async def research(session_id: str, request: ResearchRequest, stream: Stream) ->
             sources.append(data)
         elif "profile" in data:
             profile = data["profile"]
+            lookups.append(asyncio.create_task(add_prospects(profile)))
             writes.append(
                 asyncio.create_task(
                     storage.save_plan(
@@ -108,7 +222,8 @@ async def research(session_id: str, request: ResearchRequest, stream: Stream) ->
         # A sibling researcher can outlive the first failure in asyncio.gather.
         accepting_events = False
 
-    plan = {"sources": sources, "queries": queries}
+    await asyncio.gather(*lookups)
+    plan = {"sources": sources, "queries": queries, "prospects": prospects}
     results = await asyncio.gather(
         *writes, storage.save_plan(session_id, profile, plan), return_exceptions=True
     )

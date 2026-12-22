@@ -70,6 +70,12 @@ SECOND: dict[str, object] = {
         "embedding_model": None,
     },
 }
+PROSPECT: dict[str, object] = {
+    "segment_id": "owner",
+    "name": "Jane Doe",
+    "headline": "Owner · Example Diner",
+    "url": "https://linkedin.com/in/example",
+}
 TIED = {**SECOND, "source_url": "https://example.invalid/Z?id=1"}
 
 
@@ -114,6 +120,7 @@ def session(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
 async def client(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[httpx.AsyncClient]:
     monkeypatch.setattr(agent, "run", AsyncMock(return_value=("done", [])))
     monkeypatch.setattr(api, "streams", {})
+    monkeypatch.setattr(api, "find_prospects", AsyncMock(return_value=[PROSPECT]))
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=api.app), base_url="http://test"
     ) as http:
@@ -168,6 +175,7 @@ async def test_buffered_events_and_ranked_replay(client: httpx.AsyncClient) -> N
         ("lead", FIRST),
         ("lead", SECOND),
         ("lead", TIED),
+        ("prospect", PROSPECT),
         ("done", {"status": "done"}),
     ]
     assert events(await client.get(url + "/events")) == expected
@@ -181,7 +189,11 @@ async def test_buffered_events_and_ranked_replay(client: httpx.AsyncClient) -> N
         "startup_description": "Scheduling",
         "status": "done",
         "customer_profile": PROFILE,
-        "research_plan": {"sources": [SOURCE], "queries": QUERIES},
+        "research_plan": {
+            "sources": [SOURCE],
+            "queries": QUERIES,
+            "prospects": [PROSPECT],
+        },
         "leads": [TIED, SECOND, FIRST],
     }
     api.streams.clear()
@@ -306,6 +318,60 @@ async def test_storage_failure_does_not_report_success(
     response = await client.get(f"/research/{SESSION}/events")
     assert events(response)[-1][0] == "error" and "private" not in response.text
     assert (await client.get(f"/research/{SESSION}")).json()["status"] == "failed"
+
+
+async def test_people_search_failure_keeps_the_run_done(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def run(
+        startup: str, emit: agent.Emit, model: agent.Model
+    ) -> tuple[str, list[agent.Lead]]:
+        emit("progress", {"profile": PROFILE})
+        emit("lead", FIRST)
+        return "done", []
+
+    assert isinstance(agent.run, AsyncMock)
+    agent.run.side_effect = run
+    failure = AsyncMock(side_effect=RuntimeError("private"))
+    monkeypatch.setattr(api, "find_prospects", failure)
+    await client.post("/research", json=START)
+    response = await client.get(f"/research/{SESSION}/events")
+    assert events(response)[-1] == ("done", {"status": "done"})
+    assert ("lead", FIRST) in events(response) and "private" not in response.text
+
+
+async def test_prospects_are_distinct_linkedin_people_with_a_role(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def person(slug: str, description: str = "Title: Owner | Company Name: Diner"):
+        url = f"https://linkedin.com/in/{slug}"
+        return {"name": slug, "url": url, "description": description}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if "(Owner)" in json.loads(request.content)["objective"]:
+            return httpx.Response(500)
+        people = [
+            {**person("bad"), "url": "javascript:alert(1)"},
+            {**person("fake"), "url": "https://linkedin.com.evil.test/in/fake"},
+            person("no-role", "Connection Count: 3"),
+            person("a", "Follower Count: 2 | Title: Owner | Company Name: Freelance"),
+            *(person(slug) for slug in "abcd"),
+        ]
+        return httpx.Response(200, json={"entities": people})
+
+    original = httpx.AsyncClient
+    monkeypatch.setenv("PARALLEL_API_KEY", "test")
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **kw: original(**kw, transport=httpx.MockTransport(handle)),
+    )
+    found = await api.find_prospects(agent.Profile.model_validate(PROFILE))
+    assert [(p["name"], p["headline"], p["segment_id"]) for p in found] == [
+        ("a", "Owner", "manager"),
+        ("b", "Owner · Diner", "manager"),
+        ("c", "Owner · Diner", "manager"),
+    ]
 
 
 async def test_cors(client: httpx.AsyncClient) -> None:
