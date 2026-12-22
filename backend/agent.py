@@ -36,8 +36,12 @@ MAX_AGE = timedelta(days=365)
 # OpenRouter ids. A fixed list, so a public request cannot pick an expensive model.
 Model = Literal[
     "anthropic/claude-sonnet-5.6",
+    "anthropic/claude-opus-5.6",
+    "anthropic/claude-opus-5.5",
     "anthropic/claude-haiku-5.5",
+    "openai/gpt-6.3-astra",
     "openai/gpt-6.1-terra",
+    "google/gemini-4-neon",
     "google/gemini-helium",
 ]
 DEFAULT_MODEL: Model = "anthropic/claude-sonnet-5.6"
