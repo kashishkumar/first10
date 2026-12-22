@@ -1,0 +1,3 @@
+{"id": "agents", "kind": "developer", "startup": "A tool that tests AI agents before they ship"}
+{"id": "restaurant", "kind": "non-technical", "startup": "Staff scheduling for small restaurants"}
+{"id": "eldercare", "kind": "non-technical", "startup": "An app for siblings to coordinate care for an aging parent"}

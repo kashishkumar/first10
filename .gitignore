@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.example
+.DS_Store
+node_modules/
+.next/
+.vercel/
+.venv/
+__pycache__/
+__pycache__/
+.venv/
