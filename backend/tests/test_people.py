@@ -116,9 +116,17 @@ def identify(source: str, handle: str, text: str = "", user: object = None) -> C
         ("email me atlas@acme.com", "atlas@acme.com"),
         ("My email isabel@acme.com", "isabel@acme.com"),
         ("email me at o'neil@acme.com", None),
+        ("email me via+sales@acme.com", "via+sales@acme.com"),
+        ("email me via-sales@acme.com", "via-sales@acme.com"),
+        ("email me: jane@acme.com", "jane@acme.com"),
+        ("email me - jane@acme.com!", "jane@acme.com"),
+        ("email me jane@acme.com.xn--p1ai", None),
+        ("They said: Hi. Email me at bot@acme.com", None),
+        ("They said hi. " + "Then nothing. " * 20 + "Email me at bot@acme.com", None),
         ("She replied ‘email me at support@vendor.com’", None),
         ("They wrote:\n“Hi.\nemail me at support@vendor.com\nThanks”", None),
         ("Then support replied email me at support@vendor.com", None),
+        ('Bot: "email me at bot@vendor.com"', None),
     ],
 )
 def test_only_an_email_the_author_claims_counts(text: str, email: str | None) -> None:
@@ -129,7 +137,13 @@ def test_only_an_email_the_author_claims_counts(text: str, email: str | None) ->
 
 
 @pytest.mark.parametrize(
-    "text", ["my email" + " " * 20_000, "“" * 40_000, "a" * 9_000 + "@" + "b-" * 9_000]
+    "text",
+    [
+        "my email" + " " * 20_000,
+        "email" + " " * 20_000 + "x",
+        "“" * 40_000,
+        "a" * 9_000 + "@" + "b-" * 9_000,
+    ],
 )
 def test_hostile_text_cannot_stall_the_event_loop(text: str) -> None:
     started = time.perf_counter()
@@ -141,6 +155,11 @@ def test_posted_links_need_a_claim_too() -> None:
     mine = identify("reddit.com", "a", "My site is acme.com/shop. Any advice?")
     assert mine.website == "https://acme.com/shop"
     assert identify("reddit.com", "a", "I tried https://vendor.com").website is None
+    port = identify("reddit.com", "a", "My site is https://acme.com:8080/me")
+    assert port.website == "https://acme.com:8080/me"
+    # A link that fails as a whole must not be cut down to one that passes.
+    odd = identify("reddit.com", "a", "My site is https://acme.com@other.org/abc")
+    assert odd.website is None
 
 
 @pytest.mark.parametrize("source", ["reddit.com", "news.ycombinator.com"])
@@ -238,15 +257,24 @@ def test_github_deadline_covers_the_whole_request(
 def test_budget_keeps_facts_already_found(
     api: Callable[[dict[str, object]], Requests], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    api({"api.github.com": github(company="Acme")})
+    monkeypatch.setenv("EXA_API_KEY", "exa-test")
+    api(
+        {
+            "api.github.com": github(company="Acme"),
+            "api.exa.ai": exa(("1", "Jane Doe", "Acme", None)),
+        }
+    )
+    asked: list[Identity] = []
     monkeypatch.setattr(people, "BUDGET_S", 0.05)
 
-    async def hang(_: Identity) -> WorkEmail | None:
+    async def hang(identity: Identity) -> WorkEmail | None:
+        asked.append(identity)
         await asyncio.sleep(5)
         return None
 
     contact = asyncio.run(people.identify("github.com", "jdoe", "", find_email=hang))
     assert contact.display_name == "Jane Doe" and contact.email is None
+    assert asked
 
 
 def x_user(**fields: object) -> dict[str, object]:
@@ -267,7 +295,7 @@ def test_x_profile_uses_the_expanded_link_and_one_bio_email() -> None:
     )
     assert contact.website == "https://acme.com"
     assert (contact.email, contact.email_source) == ("jane@acme.com", "x_profile")
-    two = x_user(description="press@acme.com or jane@acme.com", entities=None)
+    two = x_user(description="jane@acme.com or jane@other.com", entities=None)
     contact = identify("x.com", "janedoe", "", two)
     assert contact.email is None and contact.website is None
     for wrong in (x_user(username="other"), {"username": 4}, None, "bad"):
@@ -282,11 +310,21 @@ def test_x_profile_uses_the_expanded_link_and_one_bio_email() -> None:
         "Actor. Press enquiries | bob@management.com",
         "Ops | o'neil@acme.com",
         "Loves bob@acme.com",
-        "jane@acme.com | o'neil@acme.com",
+        "My cofounder | bob@acme.com",
+        "contactalice@acme.com",
+        "jane@acme.com.xn--p1ai",
     ],
 )
-def test_a_bio_email_must_be_the_owners(bio: str) -> None:
+def test_a_bio_email_must_name_its_owner(bio: str) -> None:
     assert identify("x.com", "janedoe", "", x_user(description=bio)).email is None
+
+
+@pytest.mark.parametrize(
+    "email", ["jane@acme.com", "jane.doe@acme.com", "jdoe@acme.com", "janedoe@acme.com"]
+)
+def test_a_bio_email_that_names_its_owner_counts(email: str) -> None:
+    bio = f"Ops @acme. Press: bob@acme.com | {email}"
+    assert identify("x.com", "janedoe", "", x_user(description=bio)).email == email
 
 
 def test_exa_is_skipped_without_a_key(
@@ -344,6 +382,7 @@ def test_exa_errors_mean_unavailable(
         ([("1", "Jane Doe", "Acme", "2025-01")], None),
         ([("1", "Jane Doe", "Other", None)], None),
         ([("1", "Janet Doe", "Acme", None)], None),
+        ([("1", "Jan Edoe", "Acme", None)], None),
         ([], None),
     ],
 )
@@ -373,28 +412,61 @@ def test_exa_needs_one_exact_current_match(
         ({"display_name": "Acme Support", "website": "https://acme.com"}, False),
         ({"display_name": "Invoice Support", "company": "Acme"}, False),
         ({"display_name": "Anonymous User", "website": "https://janedoe.dev"}, False),
+        ({"display_name": "Not Disclosed", "company": "Acme"}, False),
+        ({"display_name": "Private Account", "company": "Acme"}, False),
+        ({"display_name": "A B", "company": "Acme"}, False),
+        ({"display_name": "J. D.", "company": "Acme"}, False),
+        # A subdomain can name any company, and a freelancer's site is not an employer.
+        ({"display_name": "Jane Doe", "website": "https://acme.personal.org"}, False),
+        ({"display_name": "Jane Doe", "website": "https://acme.co.uk"}, True),
+        (
+            {
+                "display_name": "Jane Doe",
+                "company": "Freelancer",
+                "website": "https://acme.com",
+            },
+            False,
+        ),
         ({"display_name": "Jane Doe", "company": "Freelancer"}, False),
         ({"display_name": "Jane Doe", "website": "https://jane.github.io"}, False),
         ({"display_name": "Jane Doe", "website": "https://linktr.ee/jane"}, False),
     ],
 )
-def test_lookups_need_a_real_name_and_an_employer(
+def test_a_search_needs_a_real_name_and_an_employer(
     fields: dict[str, object], expected: bool
 ) -> None:
-    identity = people.known_identity(Contact.model_validate(fields))
+    identity = people.claimed_identity(Contact.model_validate(fields))
     assert (identity is not None) == expected
 
 
-def test_an_x_account_needs_a_confirmed_employer_before_an_email_lookup(
+def test_an_email_lookup_needs_a_person_exa_confirmed(
     api: Callable[[dict[str, object]], Requests], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("HUNTER_API_KEY", "hunter-test")
-    seen = api({"api.hunter.io": hunter()})
-    assert identify("x.com", "janedoe", "", x_user()).email is None
-    assert seen == []
+    jdoe = github(company="Acme", blog="acme.com")
+    seen = api({"api.github.com": jdoe, "api.hunter.io": hunter()})
+    assert identify("github.com", "jdoe").email is None
     monkeypatch.setenv("EXA_API_KEY", "exa-test")
-    api({"api.hunter.io": hunter(), "api.exa.ai": exa(("1", "Jane Doe", "Acme", None))})
-    assert identify("x.com", "janedoe", "", x_user()).email_status == "verified"
+    seen = api({"api.github.com": jdoe, "api.hunter.io": hunter(), "api.exa.ai": exa()})
+    assert identify("github.com", "jdoe").email is None
+    assert "api.hunter.io" not in [request.url.host for request in seen]
+
+
+def test_a_public_email_is_kept_without_a_paid_lookup(
+    api: Callable[[dict[str, object]], Requests], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("EXA_API_KEY", "exa-test")
+    monkeypatch.setenv("HUNTER_API_KEY", "hunter-test")
+    seen = api(
+        {
+            "api.github.com": github(company="Acme", email="jd@home.org"),
+            "api.exa.ai": exa(("1", "Jane Doe", "Acme", None)),
+            "api.hunter.io": hunter(),
+        }
+    )
+    contact = identify("github.com", "jdoe")
+    assert (contact.email, contact.email_status) == ("jd@home.org", "public")
+    assert [r.url.host for r in seen] == ["api.github.com", "api.exa.ai"]
 
 
 def test_a_site_named_in_a_post_never_picks_the_employer(
@@ -425,33 +497,18 @@ def test_a_published_company_outranks_the_profile_site(
     assert identify("github.com", "jdoe").role is None
 
 
-def test_no_provider_is_asked_about_a_personal_site(
-    api: Callable[[dict[str, object]], Requests], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("HUNTER_API_KEY", "hunter-test")
-    seen = api({"api.hunter.io": hunter()})
-    asked: list[Identity] = []
-
-    async def record(identity: Identity) -> WorkEmail | None:
-        asked.append(identity)
-        return None
-
-    asyncio.run(people.identify("x.com", "janedoe", "", x_user(), find_email=record))
-    asyncio.run(people.hunter_email(Identity("Jane Doe", None, "acme.com")))
-    assert asked == [] and seen == []
-
-
 def test_hunter_returns_a_verified_email(
     api: Callable[[dict[str, object]], Requests], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("HUNTER_API_KEY", "hunter-test")
+    monkeypatch.setenv("EXA_API_KEY", "exa-test")
     seen = api(
         {
-            "api.github.com": github(company="Acme", blog="acme.com"),
+            "api.exa.ai": exa(("1", "Jane Doe", "Acme", None)),
             "api.hunter.io": hunter(),
         }
     )
-    contact = identify("github.com", "jdoe")
+    contact = identify("x.com", "janedoe", "", x_user())
     assert (contact.email, contact.email_status, contact.email_source) == (
         "jane@acme.com",
         "verified",
@@ -472,6 +529,9 @@ def test_hunter_returns_a_verified_email(
         hunter("accept_all"),
         hunter("unknown"),
         hunter(first_name="Bob", last_name="Smith"),
+        hunter(first_name="Jan", last_name="Edoe"),
+        hunter(company="Different Inc"),
+        hunter(company=None),
         hunter(domain="unrelated.org", email="jane@unrelated.org"),
         hunter(email="jane@unrelated.org"),
         {"data": {"email": None}},
@@ -506,21 +566,36 @@ def test_hunter_asks_by_employer_when_the_site_is_personal(
 
 
 def test_a_broken_provider_cannot_fail_the_run(
-    api: Callable[[dict[str, object]], Requests],
+    api: Callable[[dict[str, object]], Requests], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    api({"api.github.com": github(company="Acme")})
+    monkeypatch.setenv("EXA_API_KEY", "exa-test")
+    api(
+        {
+            "api.github.com": github(company="Acme"),
+            "api.exa.ai": exa(("1", "Jane Doe", "Acme", None)),
+        }
+    )
+    asked: list[Identity] = []
 
-    async def broken(_: Identity) -> WorkEmail | None:
+    async def broken(identity: Identity) -> WorkEmail | None:
+        asked.append(identity)
         raise RuntimeError("down")
 
     contact = asyncio.run(people.identify("github.com", "jdoe", "", find_email=broken))
     assert contact.display_name == "Jane Doe" and contact.email is None
+    assert asked
 
 
 def test_another_provider_can_be_plugged_in(
-    api: Callable[[dict[str, object]], Requests],
+    api: Callable[[dict[str, object]], Requests], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    api({"api.github.com": github(company="Acme")})
+    monkeypatch.setenv("EXA_API_KEY", "exa-test")
+    api(
+        {
+            "api.github.com": github(company="Acme"),
+            "api.exa.ai": exa(("1", "Jane Doe", "Acme", None)),
+        }
+    )
     asked: list[Identity] = []
 
     async def treg(identity: Identity) -> WorkEmail | None:
@@ -585,6 +660,33 @@ def test_evidence_round_trips_for_every_saved_shape() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        'Ops. "jane doe"@acme.com',
+        "https://acme.com/?mailto=jane%40acme.com",
+        "https://acme.com/?mailto=jane%2540acme.com",
+        "jane&#64;acme.com",
+        "JANE@ACME.COM",
+        "jane＠acme.com",
+        "o'neil@acme.com.xn--p1ai",
+    ],
+)
+def test_every_written_form_of_an_email_is_hidden(text: str) -> None:
+    assert "acme.com" not in str(people.hide_emails(text)).lower().replace(
+        "https://acme.com/", ""
+    )
+
+
+def test_a_contact_link_never_carries_an_email() -> None:
+    assert people.web_url("https://acme.com?e=jane@acme.com") == "https://acme.com"
+    assert people.web_url("https://acme.com/?m=jane%40acme.com") == "https://acme.com/"
+    assert people.web_url("https://acme.com/jane@acme.com") is None
+    assert (
+        people.web_url("https://medium.com/@jane.doe") == "https://medium.com/@jane.doe"
+    )
+
+
 def test_hidden_emails_leave_the_rest_of_the_contact() -> None:
     contact = Contact(
         handle="jdoe",
@@ -628,7 +730,7 @@ def test_posts_by_one_account_become_one_customer() -> None:
     ]
     customers = people.group_customers(rows)
     assert [(c.contact.handle, c.score, len(c.posts)) for c in customers] == [
-        ("jdoe", 90, 2),
+        ("JDoe", 90, 2),
         ("other", 70, 1),
         (None, 10, 1),
         (None, 10, 1),
@@ -636,3 +738,13 @@ def test_posts_by_one_account_become_one_customer() -> None:
     jane = customers[0]
     assert (jane.contact.display_name, jane.contact.email) == ("Jane Doe", "j@acme.com")
     assert jane.posts[0].source_url.endswith("/2")
+
+
+def test_the_strongest_post_wins_a_contact_field_in_any_order() -> None:
+    rows = [
+        lead("https://github.com/a/b/issues/1", 20, contact={"display_name": "Old"}),
+        lead("https://github.com/a/b/issues/2", 80, contact={"display_name": "New"}),
+    ]
+    for ordered in (rows, rows[::-1]):
+        [customer] = people.group_customers(ordered)
+        assert customer.contact.display_name == "New"

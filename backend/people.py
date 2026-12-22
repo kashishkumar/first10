@@ -46,34 +46,34 @@ NOT_EMPLOYERS = re.compile(
     r"|stealth(?:startup)?"
 )
 NOT_NAMES = re.compile(
-    r"admin|anon(?:ymous)?|app|bot|community|founder|guest|hq|inc|labs|name|news|nobody|official"
-    r"|person|someone|studio|support|team|the|throwaway|unknown|user"
+    r"account|admin|anon(?:ymous)?|app|bot|community|deleted|disclosed|founder|guest|hidden|hq|human"
+    r"|inc|incognito|labs|name|news|no|nobody|not|official|person|private|profile|real|redacted|someone"
+    r"|studio|support|team|test|the|throwaway|unknown|user"
 )
 
-# The ending rejects an address outright instead of keeping only part of it.
-EMAIL = r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}(?![\w@-])"
-# A bare address or link in a post is usually a vendor's. Require the author to claim it.
+EMAIL = re.compile(r"[a-z0-9_][a-z0-9._%+-]*@(?:[a-z0-9-]+\.)+[a-z]{2,}")
+WRAPPING = "<>()[]{}\"'“”‘’.,;:!?…"
+# A bare address or link in a post is usually a vendor's, so the author must claim it. These
+# capture the whole next word, which is then checked as a whole. Nothing is ever cut to fit.
 POSTED_EMAIL = re.compile(
-    r"(?<!n't )(?<!n’t )(?<!not )(?<!never )\b(?:(?:e-?mail|reach|contact|message|ping) me|my e-?mail(?: address)?)\b"
-    rf"(?: directly| anytime)?\s*(?:(?:at|on|via|is)\b|:|-)?\s*[<(]?({EMAIL})",
+    r"(?<!n't )(?<!n’t )(?<!not )(?<!never )\b(?:(?:e-?mail|reach|contact|message|ping) me|my e-?mail(?: address)?)"
+    r"(?: directly| anytime)?(?: at| on| via| is)?(?: ?: ?| - | )(\S+)",
     re.IGNORECASE,
 )
 POSTED_SITE = re.compile(
-    r"\bmy (?:own |personal |company |business )?(?:web ?site|site|portfolio|blog)(?: is(?: at)?|:| at)\s+"
-    r"((?:https?://)?[\w-]+(?:\.[\w-]+)+(?:/[^\s)>\]]*)?)",
+    r"\bmy (?:own |personal |company |business )?(?:web ?site|site|portfolio|blog)(?: is at| is| at|:) (\S+)",
     re.IGNORECASE,
 )
 QUOTE_MARK = re.compile(r"[\"“‘«„]|(?<!\w)'")
 REPORTED = re.compile(
-    r"\b(?:said|says|repl(?:ied|ies)|told|tells|wrote|writes|asked|answered|responded)\b[^.!?]*$",
+    r"\b(?:sa(?:y|ys|id|ying)|repl(?:y|ied|ies)|told|tells|wrote|writes|asked|answered|responded)\b",
     re.IGNORECASE,
 )
-BIO_EMAIL = re.compile(
-    rf"(?:(?:e-?mail|contact|reach me|say hi)\s*(?:at\b|:)?\s*)?({EMAIL})",
-    re.IGNORECASE,
-)
-REPRESENTED = re.compile(
-    r"\b(?:agent|assistant|bookings?|manage[rd]|management|mgmt|pr|press|publicist|rep|support)\b",
+# For hiding, so it is broader than EMAIL: quoted names, and @ as a URL or HTML escape.
+# Slashes are excluded to keep links such as medium.com/@handle.
+ADDRESS = re.compile(
+    r"(?:\"[^\"\n]{1,64}\"|[^\s@<>()\[\]/:\"“”]{1,64})(?:@|＠|%(?:25)*40|&(?:#0*64|#x0*40|commat);)"
+    r"[\w-]+(?:\.[\w-]+)+",
     re.IGNORECASE,
 )
 
@@ -148,14 +148,20 @@ class Customer(BaseModel):
 
 
 @dataclass(frozen=True, slots=True)
-class Identity:
-    """A real name plus an employer clue. Lookups need one, so handles can't reach them.
-
-    A domain alone may be a personal site. It can support a profile search, not an email lookup.
-    """
+class Claim:
+    """What a profile says about its owner. Enough to search for them, not to trust it."""
 
     name: str
     company: str | None
+    domain: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Identity:
+    """A name and employer that match one public record. Email lookups accept nothing less."""
+
+    name: str
+    company: str
     domain: str | None
 
 
@@ -168,10 +174,16 @@ class WorkEmail:
 type EmailFinder = Callable[[Identity], Awaitable[WorkEmail | None]]
 
 
-def _key(value: str | None) -> str:
+def _words(value: str | None) -> list[str]:
     text = unicodedata.normalize("NFKD", value or "").casefold()
-    text = re.sub(r"[\s,]+(?:inc|llc|ltd|limited|gmbh|corp|co)\.?$", "", text.strip())
-    return "".join(c for c in text if c.isalnum())
+    text = "".join(c for c in text if not unicodedata.combining(c)).strip()
+    text = re.sub(r"[\s,]+(?:inc|llc|ltd|limited|gmbh|corp|co)\.?$", "", text)
+    return re.findall(r"[^\W_]+", text)
+
+
+def _same(a: str | None, b: str | None) -> bool:
+    """Compare word by word, so Ann Abell is not Anna Bell."""
+    return bool(_words(a)) and _words(a) == _words(b)
 
 
 def web_url(value: str | None) -> str | None:
@@ -190,34 +202,43 @@ def web_url(value: str | None) -> str | None:
         or not re.fullmatch(r"(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]+", host)
     ):
         return None
-    return text
+    if ADDRESS.search(text):
+        # A contact link can carry someone's address in its query. Keep the page only.
+        text = parts._replace(query="", fragment="").geturl()
+    return None if ADDRESS.search(text) else text
 
 
 def _domain(website: str | None) -> str | None:
     host = (urlsplit(website or "").hostname or "").removeprefix("www.")
-    return None if SHARED_HOSTS.search(host) else host or None
+    # A subdomain can name anything, so only a company's own domain is a clue.
+    own = re.fullmatch(
+        r"[a-z0-9-]+\.(?:(?:co|com|net|org|ac)\.[a-z]{2}|[a-z]{2,})", host
+    )
+    return host if own and not SHARED_HOSTS.search(host) else None
 
 
 def _email(value: str | None, source: str) -> Fields:
-    email = (value or "").strip().lower()
-    if not re.fullmatch(EMAIL, email) or re.search(
-        r"no-?reply|@(?:.+\.)?example\.|@.*\.(?:invalid|test|local)$", email
+    email = (value or "").strip(WRAPPING + " ").lower()
+    if not EMAIL.fullmatch(email) or re.search(
+        r"no-?reply|@(?:.+\.)?example\.|\.(?:invalid|test|local)$", email
     ):
         return {}
     return {"email": email, "email_status": "public", "email_source": source}
 
 
-def _bio_email(bio: str | None, source: str) -> Fields:
-    text = bio or ""
-    parts = [part.strip() for part in re.split(r"[|•·;,\n]|\.\s", text)]
-    found = {match[1] for part in parts if (match := BIO_EMAIL.fullmatch(part))}
-    if (
-        len(found) != 1
-        or len(re.findall(r"\S@", text)) != 1
-        or REPRESENTED.search(text)
-    ):
-        return {}
-    return _email(found.pop(), source)
+def _bio_email(bio: str | None, handle: str, name: str | None, source: str) -> Fields:
+    """Bios also list agents, cofounders and press. Keep only an address that names its owner."""
+    words = _words(name)
+    names = {word for word in words if len(word) > 2} | {handle.lower()}
+    if len(words) > 1:
+        names.add(words[0][0] + words[-1])
+    found: list[Fields] = []
+    for token in set(re.split(r"[\s|•·;,:()<>\[\]]+", (bio or "").lower())):
+        local = token.partition("@")[0]
+        if names & {local, *re.findall(r"[a-z0-9]+", local)}:
+            found.append(_email(token, source))
+    found = [fields for fields in found if fields]
+    return found[0] if len(found) == 1 else {}
 
 
 def _fill(contact: Contact, found: Fields) -> Contact:
@@ -236,7 +257,7 @@ def _claimed(pattern: re.Pattern[str], text: str) -> str | None:
     if (
         not match
         or QUOTE_MARK.search(text, 0, match.start())
-        or REPORTED.search(text[max(0, match.start() - 80) : match.start()])
+        or REPORTED.search(text, 0, match.start())
     ):
         return None
     return match[1]
@@ -246,7 +267,7 @@ def posted_contact(text: str) -> Fields:
     text = " ".join(text.split())
     return {
         **_email(_claimed(POSTED_EMAIL, text), "post"),
-        "website": web_url(_claimed(POSTED_SITE, text)),
+        "website": web_url((_claimed(POSTED_SITE, text) or "").strip(WRAPPING)),
     }
 
 
@@ -308,7 +329,7 @@ async def github_contact(handle: str) -> Fields:
         "links": [f"https://x.com/{x_name}"] if re.fullmatch(r"\w+", x_name) else [],
         **(
             _email(user.email, "github_profile")
-            or _bio_email(user.bio, "github_profile")
+            or _bio_email(user.bio, handle, user.name, "github_profile")
         ),
     }
 
@@ -351,7 +372,7 @@ def x_contact(handle: str, user: object) -> Fields:
         "website": None
         if website and urlsplit(website).hostname == "t.co"
         else website,
-        **_bio_email(profile.description, "x_profile"),
+        **_bio_email(profile.description, handle, profile.name, "x_profile"),
     }
 
 
@@ -454,49 +475,47 @@ async def search_people(query: str, limit: int = 5) -> list[Person] | None:
     return list(people.values())
 
 
-def known_identity(contact: Contact) -> Identity | None:
-    company = contact.company
-    if company and (not _key(company) or NOT_EMPLOYERS.fullmatch(_key(company))):
-        company = None
-    domain = _domain(contact.website)
+def claimed_identity(contact: Contact) -> Claim | None:
+    company, domain = contact.company, _domain(contact.website)
     words = (contact.display_name or "").split()
-    employer = {_key(company), *(domain or "").split(".")}
+    joined = "".join(_words(company))
     if (
-        not (company or domain)
+        not (joined or domain)
+        or NOT_EMPLOYERS.fullmatch(joined)
         or not 2 <= len(words) <= 4
         or not all(re.fullmatch(r"[^\W\d_]+(?:['’.-][^\W\d_]+)*\.?", w) for w in words)
-        or any(_key(w) in employer or NOT_NAMES.fullmatch(_key(w)) for w in words)
     ):
         return None
-    return Identity(" ".join(words), company, domain)
+    keys = ["".join(_words(word)) for word in words]
+    employer = {joined, (domain or "").partition(".")[0]}
+    if min(len(keys[0]), len(keys[-1])) < 2 or any(
+        key in employer or NOT_NAMES.fullmatch(key) for key in keys
+    ):
+        return None
+    return Claim(" ".join(words), company, domain)
 
 
-def _employs(company: str, identity: Identity) -> bool:
-    if identity.company:
-        return _key(company) == _key(identity.company)
-    return (
-        bool(_key(company)) and _key(company) in (identity.domain or "").split(".")[:-1]
-    )
+def _owns(company: str, domain: str | None) -> bool:
+    return "".join(_words(company)) == (domain or "").partition(".")[0].replace("-", "")
 
 
-async def exa_contact(identity: Identity) -> Fields:
-    """Use a profile only if name and current employer both match exactly one person."""
-    query = f"{identity.name} {identity.company or identity.domain}"
+async def exa_match(claim: Claim) -> tuple[Person, Role] | None:
+    """Trust a claim only if its name and employer both match exactly one current record."""
     matches = [
         (person, role)
-        for person in await search_people(query) or []
-        if _key(person.name) == _key(identity.name)
+        for person in await search_people(
+            f"{claim.name} {claim.company or claim.domain}"
+        )
+        or []
+        if _same(person.name, claim.name)
         for role in person.current_roles
-        if _employs(role.company, identity)
+        if (
+            _same(role.company, claim.company)
+            if claim.company
+            else _owns(role.company, claim.domain)
+        )
     ]
-    if len({person.id for person, _ in matches}) != 1:
-        return {}
-    person, role = matches[0]
-    return {
-        "company": role.company,
-        "role": role.title,
-        "links": [person.profile_url] if person.profile_url else [],
-    }
+    return matches[0] if len({person.id for person, _ in matches}) == 1 else None
 
 
 class _Verification(BaseModel):
@@ -517,41 +536,36 @@ class _HunterResponse(BaseModel):
 
 
 async def hunter_email(identity: Identity) -> WorkEmail | None:
-    key, company = os.getenv("HUNTER_API_KEY", "").strip(), identity.company
-    if not key or not company:
+    key = os.getenv("HUNTER_API_KEY", "").strip()
+    if not key:
         return None
-    params = {
-        "full_name": identity.name,
-        "verification_status": "valid",
-        "max_duration": "3",
-    }
     # A personal site is not the employer's domain, so then ask by company instead.
-    domain = identity.domain or ""
-    by_domain = _employs(company, Identity(identity.name, None, domain))
-    params |= {"domain": domain} if by_domain else {"company": company}
+    domain = identity.domain if _owns(identity.company, identity.domain) else None
     body = await _fetch(
         _HunterResponse,
         HUNTER_TIMEOUT_S,
         "GET",
         "https://api.hunter.io/v2/email-finder",
         {"X-API-KEY": key},
-        params=params,
+        params={
+            "full_name": identity.name,
+            "verification_status": "valid",
+            "max_duration": "3",
+            **({"domain": domain} if domain else {"company": identity.company}),
+        },
     )
     if not body or not body.data.email or not body.data.verification:
         return None
-    found = body.data
-    same_employer = (
-        found.domain == domain if by_domain else _key(found.company) == _key(company)
-    )
+    found, email = body.data, body.data.email.lower()
     if (
         body.data.verification.status != "valid"
-        or not same_employer
-        or _key(f"{found.first_name} {found.last_name}") != _key(identity.name)
-        or not found.domain
-        or body.data.email.lower().partition("@")[2] != found.domain.lower()
+        or not _same(f"{found.first_name} {found.last_name}", identity.name)
+        or not _same(found.company, identity.company)
+        or email.partition("@")[2] != found.domain
+        or (domain and found.domain != domain)
     ):
         return None
-    return WorkEmail(body.data.email, "hunter")
+    return WorkEmail(email, "hunter")
 
 
 async def identify(
@@ -573,14 +587,19 @@ async def identify(
             elif source == "x.com":
                 contact = _fill(contact, x_contact(handle, x_user))
             # Reddit, Hacker News and forum handles have no published name, so they stop here.
-            if identity := known_identity(contact):
-                contact = _fill(contact, await exa_contact(identity))
-            identity = known_identity(contact)
-            if identity and identity.company and not contact.email:
-                found = await find_email(identity)
-                email = _email(found.email, found.provider) if found else {}
-                if email:
-                    contact = _fill(contact, {**email, "email_status": "verified"})
+            claim = claimed_identity(contact)
+            if claim and (match := await exa_match(claim)):
+                person, role = match
+                links = [person.profile_url] if person.profile_url else []
+                contact = _fill(
+                    contact,
+                    {"company": role.company, "role": role.title, "links": links},
+                )
+                identity = Identity(claim.name, role.company, claim.domain)
+                if not contact.email and (found := await find_email(identity)):
+                    email = _email(found.email, found.provider)
+                    if email:
+                        contact = _fill(contact, {**email, "email_status": "verified"})
     except Exception as error:  # noqa: BLE001 - an optional lookup must never cost a lead
         log.warning("Contact lookup failed: %s", type(error).__name__)
     return _fill(contact, {"website": website})
@@ -614,10 +633,6 @@ def unpack_evidence(row: Mapping[str, object]) -> Fields:
     return {**row, **{key: saved[key] for key in PACKED if key in saved}}
 
 
-# Broader than EMAIL: hiding too much is safe here. Slashes are excluded to keep @handle links.
-ADDRESS = re.compile(r"[^\s@<>()\[\]/:\"“”]{1,64}@[\w-]+(?:\.[\w-]+)*\.[^\W\d_]{2,}")
-
-
 def hide_emails(value: object) -> object:
     """Copy JSON for a reader without a login. reach_via still says that an email exists."""
     match value:
@@ -638,9 +653,13 @@ def hide_emails(value: object) -> object:
 
 def group_customers(leads: Iterable[Mapping[str, object]]) -> list[Customer]:
     """Collapse unpacked leads by account. People are never merged on a shared name."""
+    ranked = sorted(
+        ((CustomerPost.model_validate(lead), lead) for lead in leads),
+        key=lambda pair: (-pair[0].score, pair[0].source_url),
+    )
+    # Strongest first, so the best post wins each contact field and sets the order.
     groups: dict[tuple[str, str], Customer] = {}
-    for lead in leads:
-        post = CustomerPost.model_validate(lead)
+    for post, lead in ranked:
         author = lead.get("author")
         handle = author if isinstance(author, str) and author else None
         contact = _fill(
@@ -654,9 +673,4 @@ def group_customers(leads: Iterable[Mapping[str, object]]) -> list[Customer]:
                 known.posts.append(post)
         else:
             groups[key] = Customer(contact=contact, posts=[post])
-    for customer in groups.values():
-        customer.posts.sort(key=lambda post: (-post.score, post.source_url))
-    return sorted(
-        groups.values(),
-        key=lambda customer: (-customer.score, customer.posts[0].source_url),
-    )
+    return list(groups.values())

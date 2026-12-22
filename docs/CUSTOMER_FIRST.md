@@ -6,13 +6,15 @@ Each person is a customer. Their public posts are the evidence. Requirements: [S
 
 | Fact | Accepted from | Rejected |
 |---|---|---|
-| Email, `public` | The author's GitHub email, a bio where one address stands alone, or a post that says "email me at…" | Any other address in a post, usually a vendor's. Posts with a quotation mark or "they said" before the address. Bios that mention an agent, press or support. No-reply and obfuscated addresses |
-| Email, `verified` | Hunter, when the mailbox is `valid` and the name, employer and email domain all match | `accept_all`, `unknown`, any mismatch |
+| Email, `public` | The author's GitHub email, the one bio address that contains their name or handle, or a post that says "email me at…" | Any other address in a post, usually a vendor's. Posts with a quotation mark or "they said" anywhere before the address. Bio addresses that don't name the owner. No-reply and obfuscated addresses |
+| Email, `verified` | Hunter, for a person Exa confirmed, when the mailbox is `valid` and the name, company and email domain all match | `accept_all`, `unknown`, any mismatch |
 | Website | Profile link, or "my site is…" in a post | Any other link in a post |
 | Name | GitHub or X profile of the account that posted | Names mentioned in Reddit, Hacker News or forum posts |
 | Role, LinkedIn link | Exa, when name and current employer match exactly one person. A company the author published must match | Two matches, past jobs, similar names |
 
-An Exa search needs a full name plus a company or website from the author's profile. An email lookup also needs a company, either published on their GitHub profile or confirmed by Exa. X profiles have no company field, so X authors get no email lookup without Exa. Reddit, Hacker News and AgingCare handles have no published name, so they are never looked up. Every lookup is optional and has a timeout. A failure leaves the field empty and never marks the run partial.
+An Exa search needs a full name plus a company or website from the author's profile. An email lookup needs that search to confirm the person, so Hunter does nothing without `EXA_API_KEY`. Names are compared word by word. A website counts as an employer clue only if it is a company's own domain, not a subdomain or a shared host. Reddit, Hacker News and AgingCare handles have no published name, so they are never looked up. Every lookup is optional and has a timeout. A failure leaves the field empty and never marks the run partial.
+
+**Known limit:** a quotation with no quotation mark or "they said", such as `Bot: email me at…`, looks the same as the author speaking.
 
 ## Lead payload
 
@@ -40,16 +42,19 @@ Segment counts and means use customers, scored by their best post. Accounts are 
 
 ## Integrate after IND-164 to 168 merge
 
-1. From the repo root: `git apply --3way docs/ind-169-integration.patch`. It edits `x_search.py`, `agent.py`, `storage.py`, `api.py`, `lead.tsx`, `research.ts`, `results.tsx` and their tests. It does not touch the model lists.
+1. From the repo root: `git apply --3way docs/ind-169-integration.patch`. It edits `x_search.py`, `agent.py`, `storage.py`, `api.py`, `lead.tsx`, `research.ts`, `results.tsx`, `session.ts` and their tests. It does not touch the model lists. It was built on the uncommitted IND-165, 167 and 168 changes of Dec 21 that add "People to contact", and keeps that list. Commit those first.
 2. Run the checks in `backend/` and `frontend/`, then delete the patch.
-3. Add the keys you want to Railway. `GITHUB_TOKEN`: GitHub hides public emails from anonymous requests and allows them only 60 an hour. A token with no scopes is enough. `EXA_API_KEY`: people search. `HUNTER_API_KEY`: verified work emails.
+3. Add the keys you want to Railway. `GITHUB_TOKEN`: GitHub hides public emails from anonymous requests and allows them only 60 an hour. A token with no scopes is enough. `EXA_API_KEY`: people search. `HUNTER_API_KEY`: verified work emails, only together with Exa.
 4. Run one live search per key before relying on it. Exa and Hunter are tested against mocked responses only.
 
 ## Emails on shared links
 
-Run links have no login, so emails are removed from every response a link can fetch. `GET /research/{id}` always hides them. `GET /research/{id}/events` shows them only to its first subscriber, the browser that started the search. Any later or reconnecting subscriber gets the hidden version.
+Run links have no login, so emails are removed from every response a link can fetch.
 
-`people.hide_emails` clears `email`, `email_status` and `email_source`, and replaces any address inside a bio, quote or draft with `[email hidden]`. Name, handle, links, company and `reach_via` stay. The card then says "Email hidden on saved runs". The database keeps the original.
+- `GET /research/{id}` always hides them, in the whole session: startup description, buyer profile, plan and leads.
+- `GET /research/{id}/events` hides them unless the request has the right `?key=`. `POST /research` returns that random `stream_key` to the browser that started the search. The browser can reconnect with it. It is never in the page link, a replay or the database, and it stops working when the server restarts. It does appear in server access logs, so treat those as private.
+
+`people.hide_emails` clears `email`, `email_status` and `email_source`, and replaces any address inside other text with `[email hidden]`, including quoted, URL-encoded and HTML-escaped forms. Addresses written out in words, such as "jane at acme dot com", stay visible. Name, handle, links, company and `reach_via` stay. The card then says "Email hidden on saved runs". The database keeps the original.
 
 **Side effect:** the founder also loses the emails after a reload, because a reload is a replay. Copy them during the live run. Showing them later needs a login.
 
@@ -57,5 +62,5 @@ Run links have no login, so emails are removed from every response a link can fe
 
 - **Tables:** move [create_customers.sql](../supabase/drafts/create_customers.sql) into `supabase/migrations/` with a timestamp. It adds `customers` and `customer_posts`, copies saved leads and drops nothing. `people.group_customers` builds the same grouping for new writes.
 - **Apollo or treg:** pass any async function from `Identity` to `WorkEmail | None` as `find_email`. Return an email only if the provider verified the mailbox and its name and employer match.
-- **Finding people by segment:** `people.search_people("ops leads at small agencies")`. These are prospects. They become leads only with a verified post.
+- **Finding people by segment:** `people.search_people("ops leads at small agencies")`. These are prospects. They become leads only with a verified post. IND-167 now does this through Parallel, so use one or the other.
 - **Merging one person across platforms:** needs proof from both accounts. Not built.

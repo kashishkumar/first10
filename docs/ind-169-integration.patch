@@ -1,5 +1,5 @@
 diff --git a/backend/agent.py b/backend/agent.py
-index d811972..8ec03e1 100644
+index fcae0c4..288df19 100644
 --- a/backend/agent.py
 +++ b/backend/agent.py
 @@ -39,6 +39,8 @@ from langgraph.types import Command
@@ -112,31 +112,52 @@ index d811972..8ec03e1 100644
              _embed_http.reset(token)
              background: list[asyncio.Task[object]] = [
 diff --git a/backend/api.py b/backend/api.py
-index 85bc3c1..02a8378 100644
+index ac17738..70c5fa0 100644
 --- a/backend/api.py
 +++ b/backend/api.py
-@@ -14,6 +14,7 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
- from pydantic import BaseModel, StringConstraints
+@@ -2,6 +2,7 @@ import asyncio
+ import logging
+ import os
+ import re
++import secrets
+ from collections.abc import AsyncIterator
+ from contextlib import asynccontextmanager
+ from dataclasses import dataclass, field
+@@ -17,6 +18,7 @@ from pydantic import BaseModel, StringConstraints
  
  import agent
-+import people
  import storage
++from people import hide_emails
  
  
-@@ -51,6 +52,7 @@ class ResearchRequest(BaseModel):
+ @asynccontextmanager
+@@ -53,6 +55,8 @@ class ResearchRequest(BaseModel):
  class Stream:
      events: list[ServerSentEvent] = field(default_factory=list[ServerSentEvent])
      _notify: asyncio.Event = field(default_factory=asyncio.Event)
-+    claimed: bool = False
++    # Known only to the browser that started the search. Run links do not contain it.
++    key: str = field(default_factory=lambda: secrets.token_urlsafe(32))
  
      def emit(self, kind: str, data: dict[str, object]) -> None:
          self.events.append(
-@@ -166,11 +168,18 @@ async def events(
+@@ -251,7 +255,7 @@ async def start(request: ResearchRequest) -> dict[str, str]:
+     tasks.add(task)
+     task.add_done_callback(tasks.discard)
+     task.add_done_callback(lambda _: capacity.release())
+-    return {"id": session_id}
++    return {"id": session_id, "stream_key": stream.key}
+ 
+ 
+ async def live_stream(session_id: UUID) -> Stream:
+@@ -264,13 +268,19 @@ async def live_stream(session_id: UUID) -> Stream:
+ @app.get("/research/{session_id}/events", response_class=EventSourceResponse)
+ async def events(
      stream: Annotated[Stream, Depends(live_stream)],
++    key: str = "",
      last_event_id: Annotated[int, Header(ge=0)] = 0,
  ) -> AsyncIterator[ServerSentEvent]:
-+    # The browser that started the search connects first. Anyone later may hold a shared link.
-+    owner, stream.claimed = not stream.claimed, True
++    # Without the key, the reader may only hold a shared link.
++    owner = secrets.compare_digest(key.encode(), stream.key.encode())
      cursor = min(last_event_id, len(stream.events))
      while True:
          waiter = stream._notify
@@ -144,20 +165,18 @@ index 85bc3c1..02a8378 100644
 -            yield stream.events[cursor]
 +            event = stream.events[cursor]
 +            if not owner:
-+                event = event.model_copy(
-+                    update={"data": people.hide_emails(event.data)}
-+                )
++                event = event.model_copy(update={"data": hide_emails(event.data)})
 +            yield event
              cursor += 1
          if cursor and stream.events[-1].event in ("done", "error"):
              return
-@@ -188,4 +197,5 @@ async def replay(session_id: UUID) -> dict[str, object]:
+@@ -288,4 +298,5 @@ async def replay(session_id: UUID) -> dict[str, object]:
          raise HTTPException(503, "Session storage unavailable") from None
      if session is None:
          raise HTTPException(404, "Session not found")
 -    return session
 +    # Run links have no login.
-+    return {**session, "leads": people.hide_emails(session["leads"])}
++    return {name: hide_emails(value) for name, value in session.items()}
 diff --git a/backend/storage.py b/backend/storage.py
 index a0cd829..fe717dc 100644
 --- a/backend/storage.py
@@ -198,7 +217,7 @@ index a0cd829..fe717dc 100644
 +    session["leads"] = [unpack_evidence(lead) for lead in session["leads"]]
      return session
 diff --git a/backend/tests/test_agent.py b/backend/tests/test_agent.py
-index 7836aa0..81032e7 100644
+index 7836aa0..50b8936 100644
 --- a/backend/tests/test_agent.py
 +++ b/backend/tests/test_agent.py
 @@ -14,6 +14,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
@@ -274,11 +293,47 @@ index 7836aa0..81032e7 100644
  def test_missing_plan_is_a_fatal_error_for_api(monkeypatch):
      planner = SimpleNamespace(ainvoke=AsyncMock(return_value={}))
      monkeypatch.setattr(agent, "build_agent", lambda *_: planner)
+@@ -800,11 +852,13 @@ def test_embedding_provider_sends_only_input_and_never_parallel_credentials(
+         assert asyncio.run(agent.embed(QUOTE)) is None
+ 
+ 
+-def test_planner_failure_after_verified_result_is_partial(monkeypatch):
++@pytest.mark.parametrize(("semantic", "mode"), [(None, "partial"), (1.0, "full")])
++def test_planner_failure_after_verified_result_is_partial(monkeypatch, semantic, mode):
+     async def fail_after_evidence(research):
+         research.plan = plan()
+         post = Post(url=URL, author="pat", text=QUOTE, published_at=None)
+         research.pending[canonical(URL)] = post, VERDICT
++        research.semantic[canonical(URL)] = semantic
+         raise agent.NoResponseError("private")
+ 
+     def planner(research, _model):
+@@ -820,7 +874,7 @@ def test_planner_failure_after_verified_result_is_partial(monkeypatch):
+         agent.run("startup", lambda k, d: events.append((k, d)))
+     )
+     assert status == "partial" and len(leads) == 1
+-    assert leads[0].score_breakdown.mode == "partial"
++    assert leads[0].score_breakdown.mode == mode
+     assert "private" not in str(events)
+ 
+ 
 diff --git a/backend/tests/test_api.py b/backend/tests/test_api.py
-index 43d1b05..1745f6c 100644
+index 1c3b398..2bc68ba 100644
 --- a/backend/tests/test_api.py
 +++ b/backend/tests/test_api.py
-@@ -213,6 +213,52 @@ async def test_legacy_replay_preserves_original_evidence(
+@@ -164,7 +164,10 @@ async def test_buffered_events_and_ranked_replay(client: httpx.AsyncClient) -> N
+     agent.run.side_effect = run
+     model = "anthropic/claude-haiku-5.5"
+     response = await client.post("/research", json={**START, "model": model})
+-    assert response.json() == {"id": SESSION}
++    assert response.json() == {
++        "id": SESSION,
++        "stream_key": api.streams[SESSION].key,
++    }
+     await asyncio.wait_for(asyncio.gather(*api.tasks), timeout=2)
+     url = f"/research/{SESSION}"
+     expected = [
+@@ -225,6 +228,69 @@ async def test_legacy_replay_preserves_original_evidence(
      agent.run.assert_not_called()
  
  
@@ -306,15 +361,32 @@ index 43d1b05..1745f6c 100644
 +
 +    assert isinstance(agent.run, AsyncMock)
 +    agent.run.side_effect = run
-+    await client.post("/research", json=START)
++    idea = "Scheduling for jane@acme.com"
++    started = await client.post("/research", json={"startup_description": idea})
++    key = started.json()["stream_key"]
++    assert len(key) >= 43 and api.Stream().key != key
 +    await asyncio.wait_for(asyncio.gather(*api.tasks), timeout=2)
 +    url = f"/research/{SESSION}"
-+    assert events(await client.get(url + "/events"))[0] == ("lead", lead)
 +
-+    replay, stream = await client.get(url), await client.get(url + "/events")
-+    late = await client.get(url + "/events", headers={"Last-Event-ID": "0"})
-+    for response in (replay, stream, late):
++    # A shared link never unlocks emails, even when it connects first.
++    responses = [
++        await client.get(url + "/events"),
++        await client.get(url + "/events?key="),
++        await client.get(url + "/events?key=%C3%A9"),
++        await client.get(url + f"/events?key={SESSION}"),
++        await client.get(url),
++    ]
++    for response in responses:
++        assert response.status_code == 200
 +        assert "acme.com" not in response.text and "hunter" not in response.text
++        assert key not in response.text
++    # The owner can still read them afterwards, and again after a dropped connection.
++    for _ in range(2):
++        owned = await client.get(url + "/events", params={"key": key})
++        assert events(owned)[0] == ("lead", lead)
++
++    stream, replay = responses[0], responses[-1]
++    assert replay.json()["startup_description"] == "Scheduling for [email hidden]"
 +    shared = replay.json()["leads"][0]
 +    assert events(stream)[0] == ("lead", shared)
 +    assert shared["contact"] == {
@@ -430,7 +502,7 @@ index 6a9eb04..3c9f5fc 100644
              },
          )
 diff --git a/frontend/app/lead.tsx b/frontend/app/lead.tsx
-index 56ba8de..ad22ba5 100644
+index 682cb0d..3ec63ed 100644
 --- a/frontend/app/lead.tsx
 +++ b/frontend/app/lead.tsx
 @@ -1,7 +1,7 @@
@@ -442,12 +514,16 @@ index 56ba8de..ad22ba5 100644
  
  const signalNames = new Map([
    ["problem_matches", "Problem match"], ["asks_for_solution", "Seeking a solution"],
-@@ -88,28 +88,89 @@ function Starter({ value }: { value: string }) {
-   </div>;
+@@ -100,38 +100,98 @@ export function ContactLink({ href, site }: { href: string; site: string }) {
+   </a>;
  }
  
--export function LeadCard({ item, label }: { item: Lead; label: string }) {
--  const primary = item.evidence.find(e => e.signal === "problem_matches") ?? item.evidence[0];
+-function Author({ item, label }: { item: Lead; label: string }) {
+-  const [site, base] = profiles.get(item.source) ?? [];
+-  return <div className="flex flex-wrap items-center justify-between gap-2">
+-    <div className="min-w-0">
+-      <h3 className="text-lg leading-tight font-semibold">{item.author || "Unknown author"}</h3>
+-      <p className="mt-0.5 text-[13px] font-medium text-primary">{label}</p>
 +const emailSources = new Map([
 +  ["post", "Shared in their post"], ["x_profile", "Public on X"], ["github_profile", "Public on GitHub"],
 +  ["hunter", "Verified by Hunter"], ["apollo", "Verified by Apollo"], ["treg", "Verified by treg"],
@@ -459,7 +535,7 @@ index 56ba8de..ad22ba5 100644
 +
 +function ContactDetails({ contact }: { contact: Contact }) {
 +  const job = [contact.role, contact.company].filter(Boolean).join(" · ");
-+  const links = [contact.profile_url, contact.website, ...contact.links].filter(link => link != null);
++  const links = [contact.website, ...contact.links].filter(link => link != null);
 +  return <>
 +    {job && <p className="text-sm text-stone-600">{job}</p>}
 +    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px]">
@@ -472,23 +548,35 @@ index 56ba8de..ad22ba5 100644
 +    {[...new Set(links)].map(link => <a key={link} className="source" href={link} target="_blank" rel="noopener noreferrer">
 +      {host(link)} <ArrowUpRight size={14}/>
 +    </a>)}
-+    </div>
+     </div>
+-    {item.author && site && <ContactLink site={site} href={(base ?? "") + encodeURIComponent(item.author)}/>}
 +  </>;
 +}
 +
-+function Person({ customer: { contact, top }, label }: { customer: Customer; label: string }) {
-+  const handle = top.author ?? "Unknown author";
-+  const name = contact?.display_name ?? handle;
-+  return <div className="grid gap-2">
-+    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-+      <h3 className="text-lg font-semibold">{name}</h3>
-+      {name !== handle && <span className="text-[13px] text-muted-foreground">@{handle}</span>}
-+      <span className="rounded-md bg-orange-50 px-2 py-1 text-xs font-medium text-primary sm:ml-auto">{label}</span>
-+    </div>
-+    {contact && <ContactDetails contact={contact}/>}
-+  </div>;
++function ProfileLink({ item }: { item: Lead }) {
++  const [site, base] = profiles.get(item.source) ?? [];
++  if (!item.author || !site) return null;
++  return <ContactLink site={site} href={(base ?? "") + encodeURIComponent(item.author)}/>;
 +}
 +
++function Person({ customer: { contact, top }, label }: { customer: Customer; label: string }) {
++  const handle = top.author || "Unknown author";
++  const name = contact?.display_name ?? handle;
++  return <div className="grid gap-2">
++    <div className="flex flex-wrap items-center justify-between gap-2">
++      <div className="min-w-0">
++        <h3 className="text-lg leading-tight font-semibold">{name}</h3>
++        {name !== handle && <p className="text-[13px] text-muted-foreground">@{handle}</p>}
++        <p className="mt-0.5 text-[13px] font-medium text-primary">{label}</p>
++      </div>
++      <ProfileLink item={top}/>
++    </div>
++    {contact && <ContactDetails contact={contact}/>}
+   </div>;
+ }
+ 
+-export function LeadCard({ item, label }: { item: Lead; label: string }) {
+-  const primary = item.evidence.find(e => e.signal === "problem_matches") ?? item.evidence[0];
 +function MorePosts({ posts }: { posts: Lead[] }) {
 +  return <details className="rule text-sm">
 +    <summary className="flex items-center gap-1.5 py-2 font-medium">
@@ -512,14 +600,14 @@ index 56ba8de..ad22ba5 100644
 +export function CustomerCard({ customer, label }: { customer: Customer; label: string }) {
 +  const { top, more } = customer;
    return <article className="panel grid gap-4 p-5 sm:p-6">
+-    <Author item={item} label={label}/>
 +    <Person customer={customer} label={label}/>
      <blockquote className="font-serif text-[22px] leading-[1.32] tracking-[-.025em] sm:text-[26px]">
 -      “{primary?.quote}”
 +      “{primary(top)?.quote}”
      </blockquote>
      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted-foreground">
--      <strong className="font-semibold text-foreground">{item.author || "Unknown author"}</strong>
--      <span>·</span>{item.source}<span>·</span>{date(item.published_at)}
+-      {item.source}<span>·</span>{date(item.published_at)}
 -      <a className="source sm:ml-auto" href={item.source_url} target="_blank" rel="noopener noreferrer">
 +      {top.source}<span>·</span>{date(top.published_at)}
 +      <a className="source sm:ml-auto" href={top.source_url} target="_blank" rel="noopener noreferrer">
@@ -529,7 +617,6 @@ index 56ba8de..ad22ba5 100644
 -    <p className="text-sm leading-relaxed text-stone-600">{item.pain_point}</p>
 +    <p className="text-sm leading-relaxed text-stone-600">{top.pain_point}</p>
      <div className="flex flex-wrap gap-1.5 text-xs">
--      <span className="rounded-md bg-orange-50 px-2 py-1 font-medium text-primary">{label}</span>
 -      {Array.from(new Set(item.evidence.map(e => e.signal)), signal =>
 +      {Array.from(new Set(top.evidence.map(e => e.signal)), signal =>
          <span key={signal} className="rounded-md bg-muted px-2 py-1 text-stone-600">
@@ -544,19 +631,20 @@ index 56ba8de..ad22ba5 100644
    </article>;
  }
 diff --git a/frontend/app/research.ts b/frontend/app/research.ts
-index f592812..849144e 100644
+index a8361cb..da00ee6 100644
 --- a/frontend/app/research.ts
 +++ b/frontend/app/research.ts
-@@ -32,12 +32,23 @@ const breakdown = z.discriminatedUnion("mode", [
+@@ -32,12 +32,24 @@ const breakdown = z.discriminatedUnion("mode", [
    components.extend({ mode: z.literal("full"), semantic: z.number() }),
    components.extend({ mode: z.literal("partial"), semantic: z.null() }),
  ]);
 +const contact = z.object({
 +  handle: z.string().nullish(), display_name: z.string().nullish(),
 +  role: z.string().nullish(), company: z.string().nullish(), bio: z.string().nullish(),
-+  profile_url: z.url({ protocol: /^https$/ }).nullish(),
-+  website: z.url({ protocol: /^https?$/ }).nullish(),
-+  links: z.array(z.url({ protocol: /^https?$/ })).default([]),
++  // One bad link must not hide who the person is.
++  profile_url: z.url({ protocol: /^https$/ }).nullish().catch(null),
++  website: z.url({ protocol: /^https?$/ }).nullish().catch(null),
++  links: z.array(z.url({ protocol: /^https?$/ })).default([]).catch([]),
 +  email: z.email().nullish(), email_status: z.enum(["public", "verified"]).nullish(),
 +  email_source: z.string().nullish(), reach_via: z.string().nullish(),
 +});
@@ -569,17 +657,17 @@ index f592812..849144e 100644
 +  // A bad contact must not hide a verified post.
 +  contact: contact.nullish().catch(null),
  });
- const progress = z.union([
-   z.object({ profile }), query, z.object({ rejected: z.string() }),
-@@ -54,6 +65,7 @@ export const saved = z.object({
+ const prospect = z.object({
+   segment_id: z.string(), name: z.string(), headline: z.string(),
+@@ -59,6 +71,7 @@ export const saved = z.object({
  }).transform(({ leads, ...session }) => ({
    ...session, leads: leads.filter(item => item !== null), incomplete: leads.includes(null),
  }));
 +export type Contact = z.infer<typeof contact>;
  export type Lead = z.infer<typeof lead>;
+ export type Prospect = z.infer<typeof prospect>;
  export type Segment = z.infer<typeof segment>;
- export type Run = {
-@@ -89,6 +101,37 @@ export function ranked(leads: Lead[]) {
+@@ -96,6 +109,37 @@ export function ranked(leads: Lead[]) {
      b.score - a.score || (a.source_url < b.source_url ? -1 : 1));
  }
  
@@ -617,7 +705,7 @@ index f592812..849144e 100644
  export function restore(data: z.infer<typeof saved>): Run {
    return {
      ...initialRun, id: data.id, status: data.status, incomplete: data.incomplete, profile: data.customer_profile ?? undefined,
-@@ -134,23 +177,23 @@ export function update(type: typeof events[number], data: unknown): (run: Run) =
+@@ -146,23 +190,23 @@ export function update(type: typeof events[number], data: unknown): (run: Run) =
  
  export type Group = {
    segment: Segment | null;
@@ -648,16 +736,16 @@ index f592812..849144e 100644
    });
  }
 diff --git a/frontend/app/results.tsx b/frontend/app/results.tsx
-index 58fd084..d5f4056 100644
+index 15fb875..f5786ed 100644
 --- a/frontend/app/results.tsx
 +++ b/frontend/app/results.tsx
 @@ -1,7 +1,7 @@
  import { useState } from "react";
  import { ArrowUpRight, ChevronDown, History, LoaderCircle, Radio } from "lucide-react";
--import { CopyButton, LeadCard } from "./lead";
--import { groups, models, recommendation, type Group, type Run, type Segment } from "./research";
-+import { CopyButton, CustomerCard } from "./lead";
-+import { customers, groups, models, recommendation, type Group, type Run, type Segment } from "./research";
+-import { ContactLink, CopyButton, LeadCard } from "./lead";
+-import { groups, models, recommendation, type Group, type Prospect, type Run, type Segment } from "./research";
++import { ContactLink, CopyButton, CustomerCard } from "./lead";
++import { customers, groups, models, recommendation, type Group, type Prospect, type Run, type Segment } from "./research";
  
  function status(run: Run, previous: boolean) {
    if (run.status === "failed") return "Search failed";
@@ -681,7 +769,7 @@ index 58fd084..d5f4056 100644
  }
  
  function Empty({ run, previous }: { run: Run; previous: boolean }) {
-@@ -133,7 +133,8 @@ function Leads({ run, previous }: { run: Run; previous: boolean }) {
+@@ -154,7 +154,8 @@ function Leads({ run, previous }: { run: Run; previous: boolean }) {
    const [filter, choose] = useState<Filter>();
    const rows = groups(run);
    const group = rows.find(row => (row.segment?.id ?? null) === filter);
@@ -691,7 +779,7 @@ index 58fd084..d5f4056 100644
    const labels = new Map(run.profile?.segments.map(s => [s.id, s.label]));
    return <div className="mt-5 grid items-start gap-5 md:grid-cols-[270px_minmax(0,1fr)] lg:gap-7">
      <aside className="panel grid min-w-0 gap-1 p-3">
-@@ -141,7 +142,7 @@ function Leads({ run, previous }: { run: Run; previous: boolean }) {
+@@ -162,7 +163,7 @@ function Leads({ run, previous }: { run: Run; previous: boolean }) {
        <div className="segment-list">
        <button aria-pressed={!group} onClick={() => { choose(undefined); }}
          className="flex justify-between rounded-xl p-3 text-sm font-semibold hover:bg-muted aria-pressed:bg-foreground aria-pressed:text-white">
@@ -700,12 +788,14 @@ index 58fd084..d5f4056 100644
        </button>
        {rows.map(row => <GroupRow key={row.segment?.id ?? ""} row={row} selected={row === group} choose={choose}/>)}
        </div>
-@@ -150,10 +151,10 @@ function Leads({ run, previous }: { run: Run; previous: boolean }) {
+@@ -171,12 +172,12 @@ function Leads({ run, previous }: { run: Run; previous: boolean }) {
          <p className="hidden md:block">These posts can guide interviews. They can’t establish market size or predict a purchase.</p>
        </div>
      </aside>
 -    <section aria-label="Ranked leads" className="grid min-w-0 gap-4">
 +    <section aria-label="Ranked customers" className="grid min-w-0 gap-4">
+       <Prospects people={run.prospects.filter(person => !group || person.segment_id === filter)}/>
+       {visible.length > 0 && <h2 className="mt-2 font-serif text-xl">People who posted about this problem</h2>}
        {!visible.length && <Empty run={run} previous={previous}/>}
 -      {visible.map(item => <LeadCard key={item.source_url} item={item}
 -        label={labels.get(item.segment_id ?? "") ?? "Unclassified"}/>)}
@@ -714,11 +804,62 @@ index 58fd084..d5f4056 100644
      </section>
    </div>;
  }
+diff --git a/frontend/app/session.ts b/frontend/app/session.ts
+index 19f4ea3..bdac98a 100644
+--- a/frontend/app/session.ts
++++ b/frontend/app/session.ts
+@@ -3,6 +3,9 @@ import { z } from "zod";
+ import { events, initialRun, restore, saved, sessionId, update, type Run } from "./research";
+ 
+ const endpoint = process.env.NEXT_PUBLIC_API_URL ?? "";
++// The key unlocks emails on the live stream. Keep it out of the page URL, which people share.
++const started = z.object({ id: sessionId, stream_key: z.string().default("") });
++type Started = z.infer<typeof started>;
+ type SetRun = (change: (run: Run) => Run) => void;
+ const failures = new Map([
+   [404, "That saved run was not found."],
+@@ -37,8 +40,8 @@ function applyMessage(
+   change(update(type, JSON.parse(event.data)));
+ }
+ 
+-function subscribe(id: string, change: SetRun, onFallback: () => void) {
+-  const stream = new EventSource(endpoint + "/research/" + id + "/events");
++function subscribe({ id, stream_key }: Started, change: SetRun, onFallback: () => void) {
++  const stream = new EventSource(endpoint + "/research/" + id + "/events?key=" + encodeURIComponent(stream_key));
+   const seen = new Set<string>();
+   let closed = false;
+   const close = () => { closed = true; stream.close(); clearTimeout(timer); };
+@@ -100,11 +103,12 @@ export function useResearch() {
+       const response = await request("", { method: "POST", headers: { "Content-Type": "application/json" },
+         body: JSON.stringify({ startup_description: idea, model }) });
+       if (!active.current) return;
+-      const { id } = z.object({ id: sessionId }).parse(response);
++      const session = started.parse(response);
++      const { id } = session;
+       history.replaceState(null, "", "?run=" + id);
+       setView({ kind: "live", idea, model, run: { ...initialRun, id } });
+       close.current = subscribe(
+-        id,
++        session,
+         apply => { setView(p => p.kind === "live" ? { ...p, run: apply(p.run) } : p); },
+         () => { recover(id, active, setView); },
+       );
 diff --git a/frontend/tests/browser.spec.ts b/frontend/tests/browser.spec.ts
-index fc319d6..86f4c49 100644
+index ffd3f3f..4246038 100644
 --- a/frontend/tests/browser.spec.ts
 +++ b/frontend/tests/browser.spec.ts
-@@ -96,3 +96,27 @@ test("mobile partial score remains distinct from run status", async ({ page }) =
+@@ -28,8 +28,8 @@ function event(type: string, data: unknown) {
+ }
+ 
+ async function stream(page: Page, body: string) {
+-  await page.route("**/research", route => route.fulfill({ json: { id: session.id }, headers }));
+-  await page.route("**/events", route => route.fulfill({ body, contentType: "text/event-stream", headers }));
++  await page.route("**/research", route => route.fulfill({ json: { id: session.id, stream_key: "a+b" }, headers }));
++  await page.route("**/events?key=*", route => route.fulfill({ body, contentType: "text/event-stream", headers }));
+   await page.goto(home);
+   await page.getByText("Restaurant shifts").click();
+   await page.getByRole("button", { name: "Find leads" }).click();
+@@ -96,3 +96,30 @@ test("mobile partial score remains distinct from run status", async ({ page }) =
    await expect(page.getByText("Unavailable", { exact: true })).toBeVisible();
    expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320);
  });
@@ -728,8 +869,11 @@ index fc319d6..86f4c49 100644
 +  const contact = { handle: "jdoe", display_name: "Jane Doe", role: "Head of Ops", company: "Acme",
 +    profile_url: "https://github.com/jdoe", website: "https://acme.com", links: [],
 +    email: "jane@acme.com", email_status: "verified", email_source: "hunter" };
++  const live = page.waitForRequest(req => req.url().includes("/events"));
 +  await stream(page, [first, second].map(item => event("lead", { ...item, author: "jdoe", contact })).join("")
 +    + event("done", { status: "done" }));
++  expect((await live).url()).toContain("/events?key=a%2Bb");
++  expect(page.url()).not.toContain("key");
 +  const card = page.locator("article");
 +  await expect(card).toHaveCount(1);
 +  await expect(card.getByRole("heading", { name: "Jane Doe" })).toBeVisible();
@@ -747,7 +891,7 @@ index fc319d6..86f4c49 100644
 +  await expect(card.locator("a[href='" + (second?.source_url ?? "") + "']")).toBeVisible();
 +});
 diff --git a/frontend/tests/research.test.ts b/frontend/tests/research.test.ts
-index 38f79f0..3be101b 100644
+index 42fd8e1..9f41f07 100644
 --- a/frontend/tests/research.test.ts
 +++ b/frontend/tests/research.test.ts
 @@ -1,5 +1,5 @@
@@ -766,7 +910,7 @@ index 38f79f0..3be101b 100644
  });
  
  test("empty groups have no mean and ambiguous assignments stay unclassified", () => {
-@@ -78,3 +78,18 @@ test("post ID deduplication leaves the emitted X link intact", () => {
+@@ -88,3 +88,22 @@ test("post ID deduplication leaves the emitted X link intact", () => {
    expect(rows).toHaveLength(1);
    expect(links).toContain(rows[0]?.source_url ?? "");
  });
@@ -777,11 +921,15 @@ index 38f79f0..3be101b 100644
 +  for (const [url, score, author, contact] of [
 +    ["https://github.com/a/b/issues/1", 60, "JDoe", email],
 +    ["https://github.com/a/b/issues/2", 90, "jdoe", { handle: "jdoe", display_name: "Jane Doe" }],
-+    ["https://github.com/a/b/issues/3", 70, "other", { profile_url: "javascript:alert(1)" }],
++    ["https://github.com/a/b/issues/3", 70, "other", { handle: "other", email: "bad",
++      profile_url: "javascript:alert(1)", website: "https://[email hidden]", links: ["nope"] }],
++    ["https://github.com/a/b/issues/4", 60, "third", { display_name: "Sam Poe", website: "https://[email hidden]" }],
 +  ] as const) live = update("lead", { ...sample, source: "github.com", source_url: url, score, author, contact })(live);
-+  const [jane, other] = customers(live.leads);
++  const [jane, other, third] = customers(live.leads);
 +  expect(jane).toMatchObject({ top: { score: 90 }, more: [{ score: 60 }], contact: { display_name: "Jane Doe", email: "j@acme.com", email_source: "post" } });
 +  expect(other).toMatchObject({ top: { score: 70 }, contact: null });
++  expect(third?.contact?.display_name).toBe("Sam Poe");
++  expect(third?.contact?.website).toBeUndefined();
 +  expect(live.incomplete).toBe(false);
-+  expect(groups(live)[0]).toMatchObject({ mean: 80 });
++  expect(groups(live)[0]).toMatchObject({ mean: 220 / 3 });
 +});
