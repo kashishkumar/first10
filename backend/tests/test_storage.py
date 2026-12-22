@@ -22,17 +22,28 @@ def mock_api(
 
 
 def test_replay(monkeypatch: pytest.MonkeyPatch) -> None:
-    session = {"id": "one", "leads": [{"score": 90}, {"score": 25}]}
+    legacy = {
+        "score": 25,
+        "source_url": "https://example.invalid/1",
+        "evidence": [{"signal": "problem_matches", "quote": "fixture"}],
+    }
+    upper = {**legacy, "score": 90, "source_url": "https://example.invalid/Z?id=1"}
+    lower = {**upper, "source_url": "https://example.invalid/a?id=2"}
+    metadata = {"segment_id": None, "score_breakdown": {"mode": "partial"}}
+    packed = {**upper, "evidence": {"evidence": legacy["evidence"], **metadata}}
+    session = {"id": "one", "leads": [legacy, lower, packed]}
 
     def handle(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/rest/v1/research_sessions"
         params = request.url.params
         assert params["select"] == "*,leads(*)"
-        assert params["leads.order"].startswith("score.desc")
         return httpx.Response(200, json=[session] if params["id"] == "eq.one" else [])
 
     mock_api(monkeypatch, handle)
-    assert asyncio.run(storage.get_session("one")) == session
+    assert asyncio.run(storage.get_session("one")) == {
+        "id": "one",
+        "leads": [{**upper, **metadata}, lower, legacy],
+    }
     assert asyncio.run(storage.get_session("missing")) is None
 
 
@@ -96,3 +107,88 @@ def test_session_lifecycle(monkeypatch: pytest.MonkeyPatch) -> None:
         {"customer_profile": profile, "research_plan": plan},
         {"status": "partial"},
     ]
+
+
+@pytest.mark.parametrize(
+    ("mode", "segment_id", "semantic", "score"),
+    [("full", "s1", 70, 73), ("partial", None, None, 74), ("full", None, 0, 52)],
+)
+def test_segment_replay(
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    segment_id: str | None,
+    semantic: int | None,
+    score: int,
+) -> None:
+    profile = {
+        "problem_statement": "fixture",
+        "segments": [{"id": "s1", "communities": ["forum"], "vocabulary": ["term"]}],
+    }
+    plan = {"queries": [{"site": "forum", "search": "term", "segment_id": "s1"}]}
+    weights = (0.5, 0.3, 0.2) if mode == "full" else (5 / 7, 0, 2 / 7)
+    lead = {
+        "source_url": "https://example.invalid/post",
+        "score": score,
+        "evidence": [{"signal": "problem_matches", "quote": "fixture"}],
+        "segment_id": segment_id,
+        "score_breakdown": {
+            "mode": mode,
+            "explicit": 80,
+            "semantic": semantic,
+            "context": 60,
+            "weights": dict(
+                zip(("explicit", "semantic", "context"), weights, strict=True)
+            ),
+            "embedding_model": "test-model" if mode == "full" else None,
+        },
+    }
+    session: dict[str, object] = {"id": "one", "status": "partial"}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "PATCH":
+            session.update(json.loads(request.content))
+            return httpx.Response(200, json=[{"id": "one"}])
+        if request.method == "POST":
+            row = json.loads(request.content)
+            assert set(row) == {"session_id", "source_url", "score", "evidence"}
+            assert row["evidence"] == {
+                k: lead[k] for k in ("evidence", "segment_id", "score_breakdown")
+            }
+            session["leads"] = [row]
+            return httpx.Response(201)
+        return httpx.Response(200, json=[session])
+
+    mock_api(monkeypatch, handle)
+    asyncio.run(storage.save_plan("one", profile, plan))
+    asyncio.run(storage.save_lead("one", lead))
+    assert asyncio.run(storage.get_session("one")) == {
+        "id": "one",
+        "status": "partial",
+        "customer_profile": profile,
+        "research_plan": plan,
+        "leads": [{**lead, "session_id": "one"}],
+    }
+
+
+def test_reuses_pooled_client_within_event_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    created = 0
+
+    def factory() -> httpx.AsyncClient:
+        nonlocal created
+        created += 1
+        return httpx.AsyncClient(
+            base_url="https://storage.test/rest/v1/",
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, json=[])),
+        )
+
+    monkeypatch.setattr(storage, "_client", factory)
+
+    async def go() -> None:
+        await storage.get_session("one")
+        await storage.get_session("two")
+        await storage.close()
+
+    asyncio.run(go())
+    assert created == 1
