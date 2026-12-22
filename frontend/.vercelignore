@@ -1,0 +1,9 @@
+.checks/
+test-results/
+tests/
+.env*
+.next/
+node_modules/
+*.tsbuildinfo
+AGENTS.md
+README.md

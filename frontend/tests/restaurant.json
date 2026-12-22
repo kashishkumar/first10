@@ -1,0 +1,231 @@
+{
+  "id": "4267c497-15f1-46cd-ba55-18832f087272",
+  "status": "partial",
+  "model": "anthropic/claude-sonnet-5.6",
+  "startup_description": "Staff scheduling for small restaurants",
+  "customer_profile": {
+    "segments": [
+      {
+        "id": "owner",
+        "pain": "Building the weekly schedule around changing availability eats off-hours",
+        "user": "Owner building the rota",
+        "buyer": "Independent restaurant owner",
+        "label": "Owner-operators",
+        "vocabulary": [
+          "weekly schedule",
+          "staff availability",
+          "restaurant rota"
+        ],
+        "workaround": "Spreadsheets, paper and group texts",
+        "communities": [
+          "r/restaurantowners",
+          "r/smallbusiness"
+        ]
+      },
+      {
+        "id": "manager",
+        "pain": "Call-outs and swaps leave shifts uncovered",
+        "user": "Front or back of house manager",
+        "buyer": "Restaurant owner or general manager",
+        "label": "Shift managers",
+        "vocabulary": [
+          "shift swaps",
+          "call outs",
+          "shift coverage"
+        ],
+        "workaround": "Calling and texting staff one by one",
+        "communities": [
+          "r/KitchenConfidential",
+          "r/Restaurant_Managers"
+        ]
+      }
+    ],
+    "problem_statement": "Every week I piece together the staff schedule from texts, availability notes and last-minute swap requests, and we still end up with gaps, double bookings or people who didn't know they were working."
+  },
+  "research_plan": {
+    "sources": [
+      {
+        "name": "x.com",
+        "chosen": true,
+        "reason": "Recent public requests and complaints"
+      }
+    ],
+    "queries": [
+      {
+        "site": "x.com",
+        "search": "(recommend OR need OR \"how do you\") (scheduling OR schedule OR rota) restaurant (staff OR availability)",
+        "segment_id": "owner"
+      }
+    ]
+  },
+  "leads": [
+    {
+      "score": 56,
+      "author": "Scary-Brilliant-2859",
+      "source": "reddit.com",
+      "evidence": [
+        {
+          "quote": "I’m still using a mix of pen and paper and Excel to build out our weekly staff schedule.",
+          "signal": "problem_matches"
+        }
+      ],
+      "pain_point": "Building the weekly staff schedule with pen, paper and Excel takes a lot of time and is hard to adjust when things change.",
+      "source_url": "https://www.reddit.com/r/Restaurant_Managers/comments/1loefnr/staff_scheduling/",
+      "published_at": null,
+      "suggested_message": "You mentioned your pen-and-paper and Excel schedule is hard to adjust quickly. When something changes mid-week, how do you currently update it and make sure staff know? I’m exploring ways to help with this.",
+      "segment_id": null,
+      "score_breakdown": {
+        "mode": "full",
+        "context": 40,
+        "weights": {
+          "context": 0.2,
+          "explicit": 0.5,
+          "semantic": 0.3
+        },
+        "explicit": 60,
+        "semantic": 59.761601508407914,
+        "embedding_model": "openai/text-embedding-3-small"
+      }
+    },
+    {
+      "score": 55,
+      "author": "AbjectedTraitor",
+      "source": "reddit.com",
+      "evidence": [
+        {
+          "quote": "I want one app where the schedule lives, they can see their shifts and ask to trade, and I can send a message to whoever's on that night without giving out my number.",
+          "signal": "problem_matches"
+        }
+      ],
+      "pain_point": "A first-time ice cream shop owner wants one simple app for schedules, shift trades and messaging a small part-time crew, without using a personal phone number, before hiring for the summer season.",
+      "source_url": "https://www.reddit.com/r/TimeTrackingSoftware/comments/1yj1g8x/opening_an_ice_cream_shop_this_summer_what_should/",
+      "published_at": "2026-12-12",
+      "suggested_message": "You mentioned hours shifting with hot nights and rainy ones. How are you planning to tell your crew about a same-day change and confirm they've seen it? I’m exploring ways to help with this.",
+      "segment_id": "owner",
+      "score_breakdown": {
+        "mode": "full",
+        "context": 60,
+        "weights": {
+          "context": 0.2,
+          "explicit": 0.5,
+          "semantic": 0.3
+        },
+        "explicit": 55,
+        "semantic": 51.36634097718764,
+        "embedding_model": "openai/text-embedding-3-small"
+      }
+    },
+    {
+      "score": 55,
+      "author": "Anonymous8329",
+      "source": "reddit.com",
+      "evidence": [
+        {
+          "quote": "Right now scheduling is paper schedules and texts, which is a headache.",
+          "signal": "problem_matches"
+        }
+      ],
+      "pain_point": "Scheduling about 45 pizza pub employees with paper schedules and texts is a headache, and the owner is comparing scheduling tools that work with Square and ADP.",
+      "source_url": "https://www.reddit.com/r/restaurantowners/comments/1qsm9my/need_your_expertise_opinion_7shiftsscheduling/",
+      "published_at": "2026-02-01",
+      "suggested_message": "With about 45 employees on paper schedules and texts, how do you currently handle shift swaps or time-off requests that come in after the schedule is posted? I’m exploring ways to help with this.",
+      "segment_id": "owner",
+      "score_breakdown": {
+        "mode": "full",
+        "context": 60,
+        "weights": {
+          "context": 0.2,
+          "explicit": 0.5,
+          "semantic": 0.3
+        },
+        "explicit": 60,
+        "semantic": 42.5946779385687,
+        "embedding_model": "openai/text-embedding-3-small"
+      }
+    },
+    {
+      "score": 50,
+      "author": "mlbmo22",
+      "source": "reddit.com",
+      "evidence": [
+        {
+          "quote": "They will send the schedule out and have every employee texting them that they can’t work this day, or they can only work Sunday, or they don’t really want 5 days.",
+          "signal": "problem_matches"
+        }
+      ],
+      "pain_point": "Weekly staff scheduling for a 35-employee restaurant is a recurring headache: many requests off, availability texts and complaints after the schedule is sent out.",
+      "source_url": "https://www.reddit.com/r/restaurantowners/comments/1ud4jzn/scheduling/",
+      "published_at": "2026-06-23",
+      "suggested_message": "You mentioned staff texting about conflicts after the schedule goes out. How does your manager currently collect availability and requests off before building the week? I’m exploring ways to help with this.",
+      "segment_id": "owner",
+      "score_breakdown": {
+        "mode": "full",
+        "context": 20,
+        "weights": {
+          "context": 0.2,
+          "explicit": 0.5,
+          "semantic": 0.3
+        },
+        "explicit": 60,
+        "semantic": 52.80249511773151,
+        "embedding_model": "openai/text-embedding-3-small"
+      }
+    },
+    {
+      "score": 48,
+      "author": "Different_Pain5781",
+      "source": "reddit.com",
+      "evidence": [
+        {
+          "quote": "It was all servers and line cooks trading shifts in a group chat and telling me after.",
+          "signal": "problem_matches"
+        }
+      ],
+      "pain_point": "Staff traded shifts in a group chat and the owner approved swaps without seeing weekly hours, which led to about $4,300 in unplanned overtime. A manual written-swap check has since brought overtime under $900.",
+      "source_url": "https://www.reddit.com/r/Restaurant101/comments/1wt76qm/found_4300_dollars_of_overtime_last_quarter_from/",
+      "published_at": "2026-09-29",
+      "suggested_message": "You mentioned swaps now go in writing and you check weekly totals before service. How are you tracking those hours when a trade request comes in? I’m exploring ways to help with this.",
+      "segment_id": "owner",
+      "score_breakdown": {
+        "mode": "full",
+        "context": 20,
+        "weights": {
+          "context": 0.2,
+          "explicit": 0.5,
+          "semantic": 0.3
+        },
+        "explicit": 55,
+        "semantic": 54.91154109760893,
+        "embedding_model": "openai/text-embedding-3-small"
+      }
+    },
+    {
+      "score": 36,
+      "author": "Such_Avocado_4500",
+      "source": "reddit.com",
+      "evidence": [
+        {
+          "quote": "First task: figure out who can work when in March.",
+          "signal": "problem_matches"
+        }
+      ],
+      "pain_point": "A new restaurant manager needs to collect staff availability for March and learn to handle schedules and time-off requests while keeping the team organized.",
+      "source_url": "https://www.reddit.com/r/Restaurant_Managers/comments/1qr3y9p/a_brand_new_restaurant_manager/",
+      "published_at": "2026-01-30",
+      "suggested_message": "As you gather March availability, how are you planning to collect it and keep track of time-off requests from the team? I’m exploring ways to help with this.",
+      "segment_id": "manager",
+      "score_breakdown": {
+        "mode": "full",
+        "context": 20,
+        "weights": {
+          "context": 0.2,
+          "explicit": 0.5,
+          "semantic": 0.3
+        },
+        "explicit": 40,
+        "semantic": 40.709585263370954,
+        "embedding_model": "openai/text-embedding-3-small"
+      }
+    }
+  ]
+}
