@@ -639,6 +639,7 @@ def test_public_plan_and_opener_do_not_copy_private_details(monkeypatch):
                 assert r.plan is None
 
     asyncio.run(go())
+
     post = Post(url=URL, author="pat", text=QUOTE, published_at=None)
     for idea, offer in [
         ("I’m exploring shift apps", False),
@@ -854,4 +855,297 @@ def test_repeated_calls_cannot_escape_source_or_reset_budget(monkeypatch):
             assert len(r.leads) == 1 and len(r.requested) == 3
 
     asyncio.run(go())
+
     assert Counter(calls) == {"/v1/search": 2, "/v1/extract": 2}
+
+
+def test_typography_quotes_match_while_preserving_case_sensitivity():
+    post = Post(
+        url=URL,
+        author="pat",
+        text="My \u201cQA\u201d is poking at it \u2014 it\u2019s rough",
+        published_at=None,
+    )
+    smart_match = Evidence(
+        signal="problem_matches", quote='My "QA" is poking at it \u2014 it\'s rough'
+    )
+    verdict = VERDICT.model_copy(update={"evidence": [smart_match]})
+    assert verify(post, verdict) is not None
+    wrong_case = Evidence(
+        signal="problem_matches", quote='my "qa" is poking at it \u2014 it\'s rough'
+    )
+    assert verify(post, VERDICT.model_copy(update={"evidence": [wrong_case]})) is None
+
+
+def test_compose_message_places_intro_before_final_question():
+    post = Post(url=URL, author="pat", text=QUOTE, published_at=None)
+    two_sentence = VERDICT.model_copy(
+        update={
+            "suggested_message": "Losing three hours a week to shift swaps adds up fast. What breaks first when someone calls out last minute?"
+        }
+    )
+    checked = verify(
+        post, two_sentence, introduction=agent.introduction("I have a demo for this")
+    )
+    assert checked is not None
+    assert checked.suggested_message == (
+        "Losing three hours a week to shift swaps adds up fast. "
+        "I have a demo for this if it's useful. "
+        "What breaks first when someone calls out last minute?"
+    )
+    assert checked.suggested_message.endswith("?")
+
+    one_sentence = verify(
+        post, VERDICT, introduction=agent.introduction("Exploring scheduling ideas")
+    )
+    assert one_sentence is not None
+    assert one_sentence.suggested_message.startswith("I'm exploring a tool")
+    assert one_sentence.suggested_message.endswith("?")
+
+    abbrev = VERDICT.model_copy(
+        update={"suggested_message": "Did you weigh Pulumi vs. Terraform?"}
+    )
+    checked_abbrev = verify(
+        post, abbrev, introduction=agent.introduction("Exploring infra")
+    )
+    assert checked_abbrev is not None
+    assert (
+        checked_abbrev.suggested_message
+        == "I'm exploring a tool for this. Did you weigh Pulumi vs. Terraform?"
+    )
+
+    eg = VERDICT.model_copy(
+        update={"suggested_message": "Which fails first, e.g. Tool calls or routing?"}
+    )
+    checked_eg = verify(post, eg, introduction=agent.introduction("Exploring agents"))
+    assert checked_eg is not None
+    assert checked_eg.suggested_message.startswith(
+        "I'm exploring a tool for this. Which"
+    )
+
+    lower_q = VERDICT.model_copy(
+        update={"suggested_message": "Manual QA breaks fast. npm installs fail too?"}
+    )
+    checked_lower = verify(
+        post, lower_q, introduction=agent.introduction("Exploring agents")
+    )
+    assert checked_lower is not None
+    assert (
+        checked_lower.suggested_message
+        == "Manual QA breaks fast. I'm exploring a tool for this. npm installs fail too?"
+    )
+
+
+def test_low_priority_filters_promo_and_recent_candidates_sort_first(monkeypatch):
+    recent_date = date.today() - timedelta(days=5)
+    old_date = date.today() - timedelta(days=200)
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "url": "https://www.reddit.com/r/A/comments/old1/old",
+                        "title": "Old question",
+                        "publish_date": str(old_date),
+                        "excerpts": ["How do you test agents?"],
+                    },
+                    {
+                        "url": "https://www.reddit.com/r/A/comments/promo1/promo",
+                        "title": "Roast my new agent testing app",
+                        "publish_date": str(recent_date),
+                        "excerpts": ["Just launched our beta"],
+                    },
+                    {
+                        "url": "https://www.reddit.com/r/A/comments/fresh1/fresh",
+                        "title": "Agent keeps breaking in prod",
+                        "publish_date": str(recent_date),
+                        "excerpts": ["Prompt changes keep breaking tool calls"],
+                    },
+                ]
+            },
+        )
+
+    async def go():
+        async with httpx.AsyncClient(
+            base_url="https://api.test", transport=httpx.MockTransport(handler)
+        ) as http:
+            r = Research(http, lambda *_: None, DEFAULT_MODEL, "idea", plan=plan())
+            batch = await r._fetch_web(plan().web[0])
+            urls = [p.url for p in batch.pages]
+            assert urls[0].endswith("/fresh")
+            assert urls[-1].endswith("/promo")
+
+    asyncio.run(go())
+
+
+def test_agingcare_without_www_isolates_cleanly():
+    body = (
+        "\npat Posted yesterday\n"
+        "[# Need help](https://agingcare.com/discussions/need-help-1.htm)\n"
+        "Follow\nUnfollow\nShare\n" + QUOTE + "\n\nPost Comment\nReply text"
+    )
+    post = isolate(
+        Page(
+            url="https://www.agingcare.com/discussions/need-help-1.htm",
+            full_content=body,
+        )
+    )
+    assert (
+        post
+        and post.author == "pat"
+        and QUOTE in post.text
+        and "Reply text" not in post.text
+    )
+
+
+def test_low_priority_keeps_buyers_and_clean_preview_preserves_body():
+    buyer1 = Page(
+        url=URL,
+        title="We're building an internal support agent and every prompt change breaks it",
+        excerpts=["We are building agents at work and regressions slip into prod"],
+    )
+    buyer2 = Page(
+        url=URL,
+        title="I followed the tutorial but my agent still fails",
+        excerpts=["Still stuck after following the tutorial"],
+    )
+    promo = Page(
+        url=URL,
+        title="We\u2019re launching our new agent platform",
+        excerpts=["Sign up today"],
+    )
+    assert not buyer1.low_priority()
+    assert not buyer2.low_priority()
+    assert promo.low_priority()
+
+    preview = agent._clean_preview(
+        [
+            "[Skip to main content](#main) [Go to AI_Agents](https://reddit.com/r/AI_Agents/) When we Go to production things break"
+        ]
+    )
+    assert preview == "When we Go to production things break"
+
+
+def test_mixed_batch_retries_rejected_lead_once_then_stops(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "fixture")
+    monkeypatch.setenv("PARALLEL_API_KEY", "fixture")
+    monkeypatch.setitem(
+        sys.modules, "x_search", SimpleNamespace(search_x=AsyncMock(return_value=[]))
+    )
+    monkeypatch.setattr(agent, "embed", AsyncMock(return_value=[1.0, 0.0]))
+    ids = count()
+    researcher_turns = Counter()
+
+    async def respond(self, messages, **kwargs):
+        tools = {t["function"]["name"] for t in kwargs["tools"]}
+        last = messages[-1]
+        calls = []
+
+        def call(tool_name, **args):
+            calls.append(
+                {
+                    "name": tool_name,
+                    "args": args,
+                    "id": str(next(ids)),
+                    "type": "tool_call",
+                }
+            )
+
+        if "task" in tools:
+            if not isinstance(last, ToolMessage):
+                call("save_plan", plan=plan().model_dump())
+            elif last.name == "save_plan":
+                for name in agent.SLOTS:
+                    call("task", subagent_type=name, description=f"Research {name}")
+        else:
+            worker_msg = messages[1].content
+            if not isinstance(last, ToolMessage):
+                call("search_web")
+            elif last.name == "search_web":
+                candidates = json.loads(last.text)["candidates"]
+                if candidates:
+                    call("extract_pages", ids=[p["id"] for p in candidates[:2]])
+            elif last.name == "extract_pages":
+                posts = json.loads(last.text)
+                if "researcher_web_1" in worker_msg:
+                    # One valid lead + one bad-quote lead in the same batch.
+                    call(
+                        "save_lead",
+                        candidate_id=posts[0]["id"],
+                        verdict=VERDICT.model_dump(),
+                    )
+                    bad = VERDICT.model_copy(
+                        update={
+                            "evidence": [
+                                Evidence(
+                                    signal="problem_matches", quote="wrong quote here"
+                                )
+                            ]
+                        }
+                    )
+                    call(
+                        "save_lead",
+                        candidate_id=posts[1]["id"],
+                        verdict=bad.model_dump(),
+                    )
+                elif "researcher_web_2" in worker_msg:
+                    # Fails twice: should stop after 1 retry.
+                    bad = VERDICT.model_copy(
+                        update={
+                            "evidence": [
+                                Evidence(
+                                    signal="problem_matches", quote="wrong quote here"
+                                )
+                            ]
+                        }
+                    )
+                    call(
+                        "save_lead",
+                        candidate_id=posts[0]["id"],
+                        verdict=bad.model_dump(),
+                    )
+                else:
+                    for post in posts:
+                        call(
+                            "save_lead",
+                            candidate_id=post["id"],
+                            verdict=VERDICT.model_dump(),
+                        )
+            elif last.name == "save_lead":
+                researcher_turns[worker_msg] += 1
+                if "researcher_web_1" in worker_msg:
+                    # Retry the failed candidate with a valid quote.
+                    call("save_lead", candidate_id=2, verdict=VERDICT.model_dump())
+                elif "researcher_web_2" in worker_msg:
+                    # Fail again; researcher must finish after this retry.
+                    bad = VERDICT.model_copy(
+                        update={
+                            "evidence": [
+                                Evidence(
+                                    signal="problem_matches", quote="still wrong quote"
+                                )
+                            ]
+                        }
+                    )
+                    call("save_lead", candidate_id=1, verdict=bad.model_dump())
+        message = AIMessage(content="" if calls else "Done", tool_calls=calls)
+        return ChatResult(generations=[ChatGeneration(message=message)])
+
+    monkeypatch.setattr(agent.ChatOpenRouter, "_agenerate", respond)
+    factory = httpx.AsyncClient
+    monkeypatch.setattr(
+        agent.httpx,
+        "AsyncClient",
+        lambda **kwargs: factory(**kwargs, transport=httpx.MockTransport(web_result)),
+    )
+    events = []
+    status, leads = asyncio.run(
+        agent.run("startup", lambda k, d: events.append((k, d)))
+    )
+    assert status == "done"
+    # web_1 saved 2 (1 initial + 1 recovered on retry), web_2 saved 0 (stopped after 1 retry), web_3 saved 2.
+    assert len(leads) == 4
+    assert all(turns == 1 for turns in researcher_turns.values())
+    assert sum(k == "progress" and "rejected" in d for k, d in events) == 1
