@@ -14,6 +14,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.prebuilt import ToolNode
 
 import agent
+import people
 from agent import (
     DEFAULT_MODEL,
     Evidence,
@@ -253,6 +254,7 @@ def x_hits():
             url=f"https://x.com/pat/status/{i}",
             text=QUOTE,
             published_at=date.today(),
+            user={"username": "pat", "name": "Pat Lee", "url": "https://acme.com"},
         )
         for i in (1, 1, 2, 3, 4)
     ]
@@ -504,6 +506,56 @@ def test_dropped_model_response_does_not_cancel_other_results(monkeypatch):
     )
     assert status == "partial" and len(leads) == 9
     assert "private error details" not in str(events)
+
+
+def save_x_lead(monkeypatch, identify):
+    monkeypatch.setattr(agent, "embed", AsyncMock(return_value=[1.0, 0.0]))
+    monkeypatch.setattr(people, "identify", identify)
+    events = []
+
+    async def save():
+        run = Research(None, lambda k, d: events.append((k, d)), DEFAULT_MODEL, "")
+        run.plan = SimpleNamespace(profile=SimpleNamespace(segments=[]))
+        run.problem = asyncio.create_task(agent.embed("problem"))
+        worker = agent.Researcher(run, "researcher_x")
+        hit = x_hits()[0]
+        worker.posts[1] = Post(
+            url=hit.url,
+            author=hit.author,
+            text=hit.text,
+            published_at=hit.published_at,
+            x_user=hit.user,
+        )
+        try:
+            async with asyncio.timeout(0.05):
+                await worker.save_lead(1, VERDICT)
+        except TimeoutError:
+            for key in list(run.pending):
+                run.publish(key, run.semantic.get(key))
+
+    asyncio.run(save())
+    return next(data for kind, data in events if kind == "lead")
+
+
+def test_lead_carries_the_author_contact(monkeypatch):
+    for key in ("EXA_API_KEY", "HUNTER_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    contact = save_x_lead(monkeypatch, people.identify)["contact"]
+    assert contact["display_name"] == "Pat Lee"
+    assert contact["website"] == "https://acme.com"
+    assert contact["email"] is None
+
+
+def test_deadline_during_contact_lookup_keeps_the_lead_and_score(monkeypatch):
+    async def hang(*_):
+        await asyncio.sleep(5)
+
+    lead = save_x_lead(monkeypatch, hang)
+    assert lead["score_breakdown"]["mode"] == "full"
+    assert lead["score_breakdown"]["semantic"] == 100
+    contact = lead["contact"]
+    assert (contact["handle"], contact["profile_url"]) == ("pat", "https://x.com/pat")
+    assert contact["display_name"] is None
 
 
 def test_missing_plan_is_a_fatal_error_for_api(monkeypatch):
@@ -801,11 +853,13 @@ def test_embedding_provider_sends_only_input_and_never_parallel_credentials(
         assert asyncio.run(agent.embed(QUOTE)) is None
 
 
-def test_planner_failure_after_verified_result_is_partial(monkeypatch):
+@pytest.mark.parametrize(("semantic", "mode"), [(None, "partial"), (1.0, "full")])
+def test_planner_failure_after_verified_result_is_partial(monkeypatch, semantic, mode):
     async def fail_after_evidence(research):
         research.plan = plan()
         post = Post(url=URL, author="pat", text=QUOTE, published_at=None)
         research.pending[canonical(URL)] = post, VERDICT
+        research.semantic[canonical(URL)] = semantic
         raise agent.NoResponseError("private")
 
     def planner(research, _model):
@@ -821,7 +875,7 @@ def test_planner_failure_after_verified_result_is_partial(monkeypatch):
         agent.run("startup", lambda k, d: events.append((k, d)))
     )
     assert status == "partial" and len(leads) == 1
-    assert leads[0].score_breakdown.mode == "partial"
+    assert leads[0].score_breakdown.mode == mode
     assert "private" not in str(events)
 
 

@@ -28,8 +28,8 @@ function event(type: string, data: unknown) {
 }
 
 async function stream(page: Page, body: string) {
-  await page.route("**/research", route => route.fulfill({ json: { id: session.id }, headers }));
-  await page.route("**/events", route => route.fulfill({ body, contentType: "text/event-stream", headers }));
+  await page.route("**/research", route => route.fulfill({ json: { id: session.id, stream_key: "a+b" }, headers }));
+  await page.route("**/events?key=*", route => route.fulfill({ body, contentType: "text/event-stream", headers }));
   await page.goto(home);
   await page.getByText("Restaurant shifts").click();
   await page.getByRole("button", { name: "Find leads" }).click();
@@ -95,4 +95,31 @@ test("mobile partial score remains distinct from run status", async ({ page }) =
   await page.getByText("Partial score").click();
   await expect(page.getByText("Unavailable", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320);
+});
+
+test("customer card leads with the person and attaches every post", async ({ page }) => {
+  const [first, second] = session.leads;
+  const contact = { handle: "jdoe", display_name: "Jane Doe", role: "Head of Ops", company: "Acme",
+    profile_url: "https://github.com/jdoe", website: "https://acme.com", links: [],
+    email: "jane@acme.com", email_status: "verified", email_source: "hunter" };
+  const live = page.waitForRequest(req => req.url().includes("/events"));
+  await stream(page, [first, second].map(item => event("lead", { ...item, author: "jdoe", contact })).join("")
+    + event("done", { status: "done" }));
+  expect((await live).url()).toContain("/events?key=a%2Bb");
+  expect(page.url()).not.toContain("key");
+  const card = page.locator("article");
+  await expect(card).toHaveCount(1);
+  await expect(card.getByRole("heading", { name: "Jane Doe" })).toBeVisible();
+  await expect(card.getByText("Head of Ops · Acme")).toBeVisible();
+  await expect(card.getByText("Verified by Hunter")).toBeVisible();
+  await expect(card.getByRole("link", { name: "jane@acme.com" })).toHaveAttribute("href", "mailto:jane@acme.com");
+  const hidden = { ...contact, email: null, email_status: null, email_source: null, reach_via: "email" };
+  await page.route("**/research/" + session.id, route => route.fulfill({ headers,
+    json: { ...session, leads: [first, second].map(item => ({ ...item, author: "jdoe", contact: hidden })) } }));
+  await page.reload();
+  await expect(card.getByRole("heading", { name: "Jane Doe" })).toBeVisible();
+  await expect(card.getByText("Email hidden on saved runs")).toBeVisible();
+  await expect(card.getByRole("button", { name: "Copy email" })).toHaveCount(0);
+  await card.getByText("1 more post").click();
+  await expect(card.locator("a[href='" + (second?.source_url ?? "") + "']")).toBeVisible();
 });

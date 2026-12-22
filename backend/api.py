@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 import re
+import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -17,6 +18,7 @@ from pydantic import BaseModel, StringConstraints
 
 import agent
 import storage
+from people import hide_emails
 
 
 @asynccontextmanager
@@ -53,6 +55,8 @@ class ResearchRequest(BaseModel):
 class Stream:
     events: list[ServerSentEvent] = field(default_factory=list[ServerSentEvent])
     _notify: asyncio.Event = field(default_factory=asyncio.Event)
+    # Known only to the browser that started the search. Run links do not contain it.
+    key: str = field(default_factory=lambda: secrets.token_urlsafe(32))
 
     def emit(self, kind: str, data: dict[str, object]) -> None:
         self.events.append(
@@ -97,7 +101,9 @@ def details(description: str) -> dict[str, str]:
     """Location, start date and audience from Parallel's "Position: ... | Follower Count: N" fields."""
     found: dict[str, str] = {}
     position = re.search(r"(?:^|\| )Position: ([^|]+)", description)
-    if position and (dated := re.search(r"\b(\d{4})-(\d{2})-\d{2}\s+(.*)$", position[1].strip())):
+    if position and (
+        dated := re.search(r"\b(\d{4})-(\d{2})-\d{2}\s+(.*)$", position[1].strip())
+    ):
         found["since"] = f"{dated[1]}-{dated[2]}"
         if location := dated[3].strip():
             found["location"] = location[:80]
@@ -266,7 +272,7 @@ async def start(request: ResearchRequest) -> dict[str, str]:
     tasks.add(task)
     task.add_done_callback(tasks.discard)
     task.add_done_callback(lambda _: capacity.release())
-    return {"id": session_id}
+    return {"id": session_id, "stream_key": stream.key}
 
 
 async def live_stream(session_id: UUID) -> Stream:
@@ -279,13 +285,19 @@ async def live_stream(session_id: UUID) -> Stream:
 @app.get("/research/{session_id}/events", response_class=EventSourceResponse)
 async def events(
     stream: Annotated[Stream, Depends(live_stream)],
+    key: str = "",
     last_event_id: Annotated[int, Header(ge=0)] = 0,
 ) -> AsyncIterator[ServerSentEvent]:
+    # Without the key, the reader may only hold a shared link.
+    owner = secrets.compare_digest(key.encode(), stream.key.encode())
     cursor = min(last_event_id, len(stream.events))
     while True:
         waiter = stream._notify
         while cursor < len(stream.events):
-            yield stream.events[cursor]
+            event = stream.events[cursor]
+            if not owner:
+                event = event.model_copy(update={"data": hide_emails(event.data)})
+            yield event
             cursor += 1
         if cursor and stream.events[-1].event in ("done", "error"):
             return
@@ -303,4 +315,5 @@ async def replay(session_id: UUID) -> dict[str, object]:
         raise HTTPException(503, "Session storage unavailable") from None
     if session is None:
         raise HTTPException(404, "Session not found")
-    return session
+    # Run links have no login.
+    return {name: hide_emails(value) for name, value in session.items()}

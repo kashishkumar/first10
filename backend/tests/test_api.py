@@ -164,7 +164,10 @@ async def test_buffered_events_and_ranked_replay(client: httpx.AsyncClient) -> N
     agent.run.side_effect = run
     model = "anthropic/claude-haiku-5.5"
     response = await client.post("/research", json={**START, "model": model})
-    assert response.json() == {"id": SESSION}
+    assert response.json() == {
+        "id": SESSION,
+        "stream_key": api.streams[SESSION].key,
+    }
     await asyncio.wait_for(asyncio.gather(*api.tasks), timeout=2)
     url = f"/research/{SESSION}"
     expected = [
@@ -223,6 +226,69 @@ async def test_legacy_replay_preserves_original_evidence(
     assert (await client.get(f"/research/{SESSION}")).json() == session
     assert isinstance(agent.run, AsyncMock)
     agent.run.assert_not_called()
+
+
+async def test_shared_links_never_expose_emails(
+    client: httpx.AsyncClient, session: dict[str, object]
+) -> None:
+    quote = "email me at jane@acme.com"
+    contact = {
+        "display_name": "Jane Doe",
+        "handle": "jdoe",
+        "profile_url": "https://github.com/jdoe",
+        "reach_via": "email",
+        "email": "jane@acme.com",
+        "email_status": "verified",
+        "email_source": "hunter",
+        "bio": "Ops | jane@acme.com",
+    }
+    lead = {**FIRST, "contact": contact, "evidence": [{"signal": "s", "quote": quote}]}
+
+    async def run(
+        startup: str, emit: agent.Emit, model: agent.Model
+    ) -> tuple[str, list[agent.Lead]]:
+        emit("lead", lead)
+        return "done", []
+
+    assert isinstance(agent.run, AsyncMock)
+    agent.run.side_effect = run
+    idea = "Scheduling for jane@acme.com"
+    started = await client.post("/research", json={"startup_description": idea})
+    key = started.json()["stream_key"]
+    assert len(key) >= 43 and api.Stream().key != key
+    await asyncio.wait_for(asyncio.gather(*api.tasks), timeout=2)
+    url = f"/research/{SESSION}"
+
+    # A shared link never unlocks emails, even when it connects first.
+    responses = [
+        await client.get(url + "/events"),
+        await client.get(url + "/events?key="),
+        await client.get(url + "/events?key=%C3%A9"),
+        await client.get(url + f"/events?key={SESSION}"),
+        await client.get(url),
+    ]
+    for response in responses:
+        assert response.status_code == 200
+        assert "acme.com" not in response.text and "hunter" not in response.text
+        assert key not in response.text
+    # The owner can still read them afterwards, and again after a dropped connection.
+    for _ in range(2):
+        owned = await client.get(url + "/events", params={"key": key})
+        assert events(owned)[0] == ("lead", lead)
+
+    stream, replay = responses[0], responses[-1]
+    assert replay.json()["startup_description"] == "Scheduling for [email hidden]"
+    shared = replay.json()["leads"][0]
+    assert events(stream)[0] == ("lead", shared)
+    assert shared["contact"] == {
+        **contact,
+        "email": None,
+        "email_status": None,
+        "email_source": None,
+        "bio": "Ops | [email hidden]",
+    }
+    # Only the reader's copy is redacted.
+    assert "jane@acme.com" in json.dumps(session["leads"])
 
 
 @pytest.mark.parametrize("suffix", ["", "/events"])

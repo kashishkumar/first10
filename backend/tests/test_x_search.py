@@ -41,6 +41,7 @@ def search(data: object) -> list[XPost] | None:
                     "max_results": 10,
                     "tweet_fields": ["author_id", "created_at", "referenced_tweets"],
                     "expansions": ["author_id"],
+                    "user_fields": ["description", "entities", "url"],
                 },
             },
         )
@@ -53,7 +54,9 @@ def test_quote_uses_only_top_level_text_and_deduplicates() -> None:
         "users": USERS,
         "tweets": [{"id": "456", "text": "Someone else's words"}],
     }
-    assert search({"data": [quote, POST], "includes": includes}) == [
+    posts = search({"data": [quote, POST], "includes": includes})
+    assert posts and posts[0].user == USERS[1]
+    assert posts == [
         XPost(
             "123",
             "writer",

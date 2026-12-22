@@ -1,7 +1,7 @@
 import asyncio
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 
 import httpx
@@ -28,6 +28,7 @@ class XPost:
     url: str
     text: str
     published_at: date
+    user: dict[str, object] | None = field(default=None, compare=False)
 
 
 def _posts(data: object) -> list[XPost] | None:
@@ -52,7 +53,7 @@ def _posts(data: object) -> list[XPost] | None:
     if not isinstance(users, list):
         return []
     authors = {
-        user["id"]: user["username"]
+        user["id"]: user
         for user in users
         if isinstance(user, dict)
         and isinstance(user.get("id"), str)
@@ -89,9 +90,11 @@ def _posts(data: object) -> list[XPost] | None:
             published = timestamp.astimezone(UTC).date()
         except (ValueError, OverflowError):
             continue
-        author = authors[author_id]
+        author = authors[author_id]["username"]
         url = f"https://x.com/{author}/status/{post_id}"
-        posts[post_id] = XPost(post_id, author, url, text, published)
+        posts[post_id] = XPost(
+            post_id, author, url, text, published, authors[author_id]
+        )
     return list(posts.values())
 
 
@@ -119,6 +122,8 @@ async def search_x(query: str) -> list[XPost] | None:
                         "referenced_tweets",
                     ],
                     "expansions": ["author_id"],
+                    # X always returns id, name and username.
+                    "user_fields": ["description", "entities", "url"],
                 },
             },
         )

@@ -4,7 +4,8 @@ from collections.abc import Mapping
 
 import httpx
 
-_EVIDENCE_FIELDS = ("evidence", "segment_id", "score_breakdown")
+from people import pack_evidence, unpack_evidence
+
 _pool: tuple[asyncio.AbstractEventLoop, object, httpx.AsyncClient] | None = None
 
 
@@ -65,13 +66,10 @@ async def save_plan(id: str, customer_profile: object, research_plan: object) ->
 
 
 async def save_lead(id: str, lead: Mapping[str, object]) -> None:
-    row = dict(lead)
-    if "score_breakdown" in row or "segment_id" in row:
-        row["evidence"] = {key: row.pop(key) for key in _EVIDENCE_FIELDS}
     response = await _get_client().post(
         "leads",
         params={"on_conflict": "session_id,source_url"},
-        json={**row, "session_id": id},
+        json={**pack_evidence(lead), "session_id": id},
         headers={"Prefer": "resolution=ignore-duplicates"},
     )
     response.raise_for_status()
@@ -95,8 +93,5 @@ async def get_session(id: str) -> dict[str, object] | None:
     session = rows[0]
     # Database collation may differ from the agent's ordinal URL order.
     session["leads"].sort(key=lambda lead: (-lead["score"], lead["source_url"]))
-    for lead in session["leads"]:
-        saved = lead["evidence"]
-        if isinstance(saved, dict) and "evidence" in saved:
-            lead.update({key: saved[key] for key in _EVIDENCE_FIELDS if key in saved})
+    session["leads"] = [unpack_evidence(lead) for lead in session["leads"]]
     return session

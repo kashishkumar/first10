@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ArrowUpRight, ChevronDown, History, LoaderCircle, Radio } from "lucide-react";
-import { ContactLink, CopyButton, LeadCard } from "./lead";
-import { groups, models, recommendation, type Group, type Prospect, type Run, type Segment } from "./research";
+import { ContactLink, CopyButton, CustomerCard } from "./lead";
+import { customers, groups, models, recommendation, type Group, type Prospect, type Run, type Segment } from "./research";
 
 function status(run: Run, previous: boolean) {
   if (run.status === "failed") return "Search failed";
@@ -69,7 +69,7 @@ function average(row: Group) {
 function GroupRow({ row, selected, choose }: {
   row: Group; selected: boolean; choose: (id: Filter) => void;
 }) {
-  const top = row.items[0];
+  const top = row.items[0]?.top;
   return <div className={"rounded-xl p-3 " + (selected ? "bg-orange-50 ring-1 ring-orange-200" : "hover:bg-muted")}>
     <button aria-pressed={selected} onClick={() => { choose(row.segment?.id ?? null); }}
       className="block w-full text-left text-sm">
@@ -93,8 +93,8 @@ function GroupRow({ row, selected, choose }: {
 function Guidance({ run, rows }: { run: Run; rows: Group[] }) {
   const pick = recommendation(run, rows);
   if (pick === "tie") return <p>Tied on mean score and count. No clear first group.</p>;
-  if (pick) return <p>Interview <strong>{pick.label}</strong> first. Ranked by mean score, then number of leads.</p>;
-  return <p>A comparison needs a complete search, full scores and two groups with at least two leads each.</p>;
+  if (pick) return <p>Interview <strong>{pick.label}</strong> first. Ranked by mean score, then number of customers.</p>;
+  return <p>A comparison needs a complete search, full scores and two groups with at least two customers each.</p>;
 }
 
 function Empty({ run, previous }: { run: Run; previous: boolean }) {
@@ -167,7 +167,8 @@ function Leads({ run, previous }: { run: Run; previous: boolean }) {
   const [filter, choose] = useState<Filter>();
   const rows = groups(run);
   const group = rows.find(row => (row.segment?.id ?? null) === filter);
-  const visible = group?.items ?? run.leads;
+  const everyone = customers(run.leads);
+  const visible = group?.items ?? everyone;
   const labels = new Map(run.profile?.segments.map(s => [s.id, s.label]));
   return <div className="mt-5 grid items-start gap-5 md:grid-cols-[270px_minmax(0,1fr)] lg:gap-7">
     <aside className="panel grid min-w-0 gap-1 p-3">
@@ -175,7 +176,7 @@ function Leads({ run, previous }: { run: Run; previous: boolean }) {
       <div className="segment-list">
       <button aria-pressed={!group} onClick={() => { choose(undefined); }}
         className="flex justify-between rounded-xl p-3 text-sm font-semibold hover:bg-muted aria-pressed:bg-foreground aria-pressed:text-white">
-        All leads <span>{run.leads.length}</span>
+        All customers <span>{everyone.length}</span>
       </button>
       {rows.map(row => <GroupRow key={row.segment?.id ?? ""} row={row} selected={row === group} choose={choose}/>)}
       </div>
@@ -184,12 +185,12 @@ function Leads({ run, previous }: { run: Run; previous: boolean }) {
         <p className="hidden md:block">These posts can guide interviews. They can’t establish market size or predict a purchase.</p>
       </div>
     </aside>
-    <section aria-label="Ranked leads" className="grid min-w-0 gap-4">
+    <section aria-label="Ranked customers" className="grid min-w-0 gap-4">
       <Prospects people={run.prospects.filter(person => !group || person.segment_id === filter)}/>
       {visible.length > 0 && <h2 className="mt-2 font-serif text-xl">People who posted about this problem</h2>}
       {!visible.length && <Empty run={run} previous={previous}/>}
-      {visible.map(item => <LeadCard key={item.source_url} item={item}
-        label={labels.get(item.segment_id ?? "") ?? "Unclassified"}/>)}
+      {visible.map(item => <CustomerCard key={item.key} customer={item}
+        label={labels.get(item.top.segment_id ?? "") ?? "Unclassified"}/>)}
     </section>
   </div>;
 }

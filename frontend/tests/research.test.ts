@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { groups, initialRun, ranked, recommendation, restore, saved, update, type Run } from "../app/research";
+import { customers, groups, initialRun, ranked, recommendation, restore, saved, update, type Run } from "../app/research";
 import recorded from "./restaurant.json";
 
 const session = saved.parse(recorded);
@@ -15,7 +15,7 @@ test("immediate out-of-order updates, duplicate URLs and replay agree", () => {
   expect(live.leads).toEqual(session.leads);
   expect(groups(live)).toEqual(groups(run));
   expect(groups(live).map(row => [row.items.length, row.mean])).toEqual([[4,52],[1,36],[1,56]]);
-  expect(groups(live)[0]?.items[0]?.source_url).toContain("/TimeTrackingSoftware/");
+  expect(groups(live)[0]?.items[0]?.top.source_url).toContain("/TimeTrackingSoftware/");
 });
 
 test("empty groups have no mean and ambiguous assignments stay unclassified", () => {
@@ -87,4 +87,23 @@ test("post ID deduplication leaves the emitted X link intact", () => {
   const rows = ranked(links.map(source_url => ({ ...sample, source_url })));
   expect(rows).toHaveLength(1);
   expect(links).toContain(rows[0]?.source_url ?? "");
+});
+
+test("posts by one account become one customer and count once", () => {
+  const email = { email: "j@acme.com", email_status: "public", email_source: "post" };
+  let live = initialRun;
+  for (const [url, score, author, contact] of [
+    ["https://github.com/a/b/issues/1", 60, "JDoe", email],
+    ["https://github.com/a/b/issues/2", 90, "jdoe", { handle: "jdoe", display_name: "Jane Doe" }],
+    ["https://github.com/a/b/issues/3", 70, "other", { handle: "other", email: "bad",
+      profile_url: "javascript:alert(1)", website: "https://[email hidden]", links: ["nope"] }],
+    ["https://github.com/a/b/issues/4", 60, "third", { display_name: "Sam Poe", website: "https://[email hidden]" }],
+  ] as const) live = update("lead", { ...sample, source: "github.com", source_url: url, score, author, contact })(live);
+  const [jane, other, third] = customers(live.leads);
+  expect(jane).toMatchObject({ top: { score: 90 }, more: [{ score: 60 }], contact: { display_name: "Jane Doe", email: "j@acme.com", email_source: "post" } });
+  expect(other).toMatchObject({ top: { score: 70 }, contact: null });
+  expect(third?.contact?.display_name).toBe("Sam Poe");
+  expect(third?.contact?.website).toBeUndefined();
+  expect(live.incomplete).toBe(false);
+  expect(groups(live)[0]).toMatchObject({ mean: 220 / 3 });
 });

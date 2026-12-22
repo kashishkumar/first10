@@ -32,12 +32,24 @@ const breakdown = z.discriminatedUnion("mode", [
   components.extend({ mode: z.literal("full"), semantic: z.number() }),
   components.extend({ mode: z.literal("partial"), semantic: z.null() }),
 ]);
+const contact = z.object({
+  handle: z.string().nullish(), display_name: z.string().nullish(),
+  role: z.string().nullish(), company: z.string().nullish(), bio: z.string().nullish(),
+  // One bad link must not hide who the person is.
+  profile_url: z.url({ protocol: /^https$/ }).nullish().catch(null),
+  website: z.url({ protocol: /^https?$/ }).nullish().catch(null),
+  links: z.array(z.url({ protocol: /^https?$/ })).default([]).catch([]),
+  email: z.email().nullish(), email_status: z.enum(["public", "verified"]).nullish(),
+  email_source: z.string().nullish(), reach_via: z.string().nullish(),
+});
 const lead = z.object({
   source: z.string(), source_url: z.url({ protocol: /^https$/ }),
   author: z.string().nullable(), published_at: z.string().nullable(),
   pain_point: z.string(), score: z.int(), suggested_message: z.string(),
   evidence: z.array(z.object({ signal: z.string(), quote: z.string().trim().min(1) })).min(1),
   segment_id: z.string().nullish(), score_breakdown: breakdown.nullish(),
+  // A bad contact must not hide a verified post.
+  contact: contact.nullish().catch(null),
 });
 const prospect = z.object({
   segment_id: z.string(), name: z.string(), headline: z.string(),
@@ -61,6 +73,7 @@ export const saved = z.object({
 }).transform(({ leads, ...session }) => ({
   ...session, leads: leads.filter(item => item !== null), incomplete: leads.includes(null),
 }));
+export type Contact = z.infer<typeof contact>;
 export type Lead = z.infer<typeof lead>;
 export type Prospect = z.infer<typeof prospect>;
 export type Segment = z.infer<typeof segment>;
@@ -96,6 +109,37 @@ export function ranked(leads: Lead[]) {
   }
   return [...distinct.values()].sort((a, b) =>
     b.score - a.score || (a.source_url < b.source_url ? -1 : 1));
+}
+
+export type Customer = { key: string; contact: Contact | null; top: Lead; more: Lead[] };
+
+/** The strongest post wins each field. An email always keeps its own status and source. */
+function mergeContacts(posts: Lead[]): Contact | null {
+  const known = posts.flatMap(post => post.contact ?? []);
+  if (!known.length) return null;
+  const pick = <K extends keyof Contact>(key: K) => known.find(contact => contact[key] != null)?.[key];
+  const mail = known.find(contact => contact.email);
+  return {
+    handle: pick("handle"), display_name: pick("display_name"), role: pick("role"),
+    company: pick("company"), bio: pick("bio"), profile_url: pick("profile_url"), website: pick("website"),
+    links: [...new Set(known.flatMap(contact => contact.links))],
+    email: mail?.email, email_status: mail?.email_status, email_source: mail?.email_source,
+    reach_via: known.some(contact => contact.reach_via === "email") ? "email" : pick("reach_via"),
+  };
+}
+
+/** Expects ranked leads, so each person's first post is their strongest. */
+export function customers(leads: Lead[]): Customer[] {
+  const people = new Map<string, Omit<Customer, "contact">>();
+  for (const item of leads) {
+    const key = item.author ? item.source + ":" + item.author.toLowerCase() : item.source_url;
+    const known = people.get(key);
+    if (known) known.more.push(item);
+    else people.set(key, { key, top: item, more: [] });
+  }
+  return [...people.values()].map(person => ({
+    ...person, contact: mergeContacts([person.top, ...person.more]),
+  }));
 }
 
 export function restore(data: z.infer<typeof saved>): Run {
@@ -148,23 +192,23 @@ export function update(type: typeof events[number], data: unknown): (run: Run) =
 
 export type Group = {
   segment: Segment | null;
-  items: Lead[];
+  items: Customer[];
   mean: number | null;
 };
 
 export function groups(run: Run): Group[] {
   const segments = run.profile?.segments ?? [];
-  const byId = new Map<string | null, Lead[]>(segments.map(s => [s.id, []]));
-  const unclassified: Lead[] = [];
+  const byId = new Map<string | null, Customer[]>(segments.map(s => [s.id, []]));
+  const unclassified: Customer[] = [];
   byId.set(null, unclassified);
-  for (const item of run.leads) {
-    const group = byId.get(item.segment_id ?? null) ?? unclassified;
+  for (const item of customers(run.leads)) {
+    const group = byId.get(item.top.segment_id ?? null) ?? unclassified;
     group.push(item);
   }
   const rows = unclassified.length ? [...segments, null] : segments;
   return rows.map(segment => {
     const items = byId.get(segment?.id ?? null) ?? [];
-    const sum = items.reduce((n, item) => n + item.score, 0);
+    const sum = items.reduce((n, item) => n + item.top.score, 0);
     return { segment, items, mean: items.length ? sum / items.length : null };
   });
 }

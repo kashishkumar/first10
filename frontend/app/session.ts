@@ -3,6 +3,9 @@ import { z } from "zod";
 import { events, initialRun, restore, saved, sessionId, update, type Run } from "./research";
 
 const endpoint = process.env.NEXT_PUBLIC_API_URL ?? "";
+// The key unlocks emails on the live stream. Keep it out of the page URL, which people share.
+const started = z.object({ id: sessionId, stream_key: z.string().default("") });
+type Started = z.infer<typeof started>;
 type SetRun = (change: (run: Run) => Run) => void;
 const failures = new Map([
   [404, "That saved run was not found."],
@@ -37,8 +40,8 @@ function applyMessage(
   change(update(type, JSON.parse(event.data)));
 }
 
-function subscribe(id: string, change: SetRun, onFallback: () => void) {
-  const stream = new EventSource(endpoint + "/research/" + id + "/events");
+function subscribe({ id, stream_key }: Started, change: SetRun, onFallback: () => void) {
+  const stream = new EventSource(endpoint + "/research/" + id + "/events?key=" + encodeURIComponent(stream_key));
   const seen = new Set<string>();
   let closed = false;
   const close = () => { closed = true; stream.close(); clearTimeout(timer); };
@@ -100,11 +103,12 @@ export function useResearch() {
       const response = await request("", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ startup_description: idea, model }) });
       if (!active.current) return;
-      const { id } = z.object({ id: sessionId }).parse(response);
+      const session = started.parse(response);
+      const { id } = session;
       history.replaceState(null, "", "?run=" + id);
       setView({ kind: "live", idea, model, run: { ...initialRun, id } });
       close.current = subscribe(
-        id,
+        session,
         apply => { setView(p => p.kind === "live" ? { ...p, run: apply(p.run) } : p); },
         () => { recover(id, active, setView); },
       );

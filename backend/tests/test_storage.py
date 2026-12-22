@@ -141,6 +141,7 @@ def test_segment_replay(
             ),
             "embedding_model": "test-model" if mode == "full" else None,
         },
+        "contact": {"handle": "jdoe", "display_name": "Jane Doe"},
     }
     session: dict[str, object] = {"id": "one", "status": "partial"}
 
@@ -152,7 +153,8 @@ def test_segment_replay(
             row = json.loads(request.content)
             assert set(row) == {"session_id", "source_url", "score", "evidence"}
             assert row["evidence"] == {
-                k: lead[k] for k in ("evidence", "segment_id", "score_breakdown")
+                k: lead[k]
+                for k in ("evidence", "segment_id", "score_breakdown", "contact")
             }
             session["leads"] = [row]
             return httpx.Response(201)

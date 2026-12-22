@@ -1,6 +1,6 @@
 # Customer-first model (IND-169)
 
-Each person is a customer. Their public posts are the evidence. Requirements: [SPEC.md](SPEC.md). The code is in [people.py](../backend/people.py). Nothing calls it until the integration patch is applied.
+Each person is a customer. Their public posts are the evidence. Requirements: [SPEC.md](SPEC.md). The code is in [people.py](../backend/people.py).
 
 ## What counts as a verified fact
 
@@ -40,12 +40,10 @@ An Exa search needs a full name plus a company or website from the author's prof
 
 Segment counts and means use customers, scored by their best post. Accounts are never merged on a shared name.
 
-## Integrate after IND-164 to 168 merge
+## Keys
 
-1. From the repo root: `git apply --3way docs/ind-169-integration.patch`. It edits `x_search.py`, `agent.py`, `storage.py`, `api.py`, `lead.tsx`, `research.ts`, `results.tsx`, `session.ts` and their tests. It does not touch the model lists. It was built on the uncommitted IND-165, 167 and 168 changes of Dec 21 that add "People to contact", and keeps that list. Commit those first.
-2. Run the checks in `backend/` and `frontend/`, then delete the patch.
-3. Add the keys you want to Railway. `GITHUB_TOKEN`: GitHub hides public emails from anonymous requests and allows them only 60 an hour. A token with no scopes is enough. `EXA_API_KEY`: people search. `HUNTER_API_KEY`: verified work emails, only together with Exa.
-4. Run one live search per key before relying on it. Exa and Hunter are tested against mocked responses only.
+1. Add the keys you want to Railway. `GITHUB_TOKEN`: GitHub hides public emails from anonymous requests and allows them only 60 an hour. A token with no scopes is enough. `EXA_API_KEY`: people search. `HUNTER_API_KEY`: verified work emails, only together with Exa.
+2. Run one live search per key before relying on it. Exa and Hunter are tested against mocked responses only.
 
 ## Emails on shared links
 

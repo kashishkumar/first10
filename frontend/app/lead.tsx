@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, Check, ChevronDown, Copy, MessageSquareText } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { Lead } from "./research";
+import type { Contact, Customer, Lead } from "./research";
 
 const signalNames = new Map([
   ["problem_matches", "Problem match"], ["asks_for_solution", "Seeking a solution"],
@@ -100,38 +100,98 @@ export function ContactLink({ href, site }: { href: string; site: string }) {
   </a>;
 }
 
-function Author({ item, label }: { item: Lead; label: string }) {
-  const [site, base] = profiles.get(item.source) ?? [];
-  return <div className="flex flex-wrap items-center justify-between gap-2">
-    <div className="min-w-0">
-      <h3 className="text-lg leading-tight font-semibold">{item.author || "Unknown author"}</h3>
-      <p className="mt-0.5 text-[13px] font-medium text-primary">{label}</p>
+const emailSources = new Map([
+  ["post", "Shared in their post"], ["x_profile", "Public on X"], ["github_profile", "Public on GitHub"],
+  ["hunter", "Verified by Hunter"], ["apollo", "Verified by Apollo"], ["treg", "Verified by treg"],
+]);
+
+function host(link: string) {
+  return new URL(link).hostname.replace(/^www\./, "");
+}
+
+function ContactDetails({ contact }: { contact: Contact }) {
+  const job = [contact.role, contact.company].filter(Boolean).join(" · ");
+  const links = [contact.website, ...contact.links].filter(link => link != null);
+  return <>
+    {job && <p className="text-sm text-stone-600">{job}</p>}
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px]">
+    {contact.email && <span className="inline-flex flex-wrap items-center gap-2">
+      <a className="source" href={"mailto:" + contact.email}>{contact.email}</a>
+      <span className="text-muted-foreground">{emailSources.get(contact.email_source ?? "") ?? "Source unknown"}</span>
+      <CopyButton value={contact.email} label="Copy email"/>
+    </span>}
+    {!contact.email && contact.reach_via === "email" && <span className="text-muted-foreground">Email hidden on saved runs</span>}
+    {[...new Set(links)].map(link => <a key={link} className="source" href={link} target="_blank" rel="noopener noreferrer">
+      {host(link)} <ArrowUpRight size={14}/>
+    </a>)}
     </div>
-    {item.author && site && <ContactLink site={site} href={(base ?? "") + encodeURIComponent(item.author)}/>}
+  </>;
+}
+
+function ProfileLink({ item }: { item: Lead }) {
+  const [site, base] = profiles.get(item.source) ?? [];
+  if (!item.author || !site) return null;
+  return <ContactLink site={site} href={(base ?? "") + encodeURIComponent(item.author)}/>;
+}
+
+function Person({ customer: { contact, top }, label }: { customer: Customer; label: string }) {
+  const handle = top.author || "Unknown author";
+  const name = contact?.display_name ?? handle;
+  return <div className="grid gap-2">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="min-w-0">
+        <h3 className="text-lg leading-tight font-semibold">{name}</h3>
+        {name !== handle && <p className="text-[13px] text-muted-foreground">@{handle}</p>}
+        <p className="mt-0.5 text-[13px] font-medium text-primary">{label}</p>
+      </div>
+      <ProfileLink item={top}/>
+    </div>
+    {contact && <ContactDetails contact={contact}/>}
   </div>;
 }
 
-export function LeadCard({ item, label }: { item: Lead; label: string }) {
-  const primary = item.evidence.find(e => e.signal === "problem_matches") ?? item.evidence[0];
+function MorePosts({ posts }: { posts: Lead[] }) {
+  return <details className="rule text-sm">
+    <summary className="flex items-center gap-1.5 py-2 font-medium">
+      {posts.length} more {posts.length === 1 ? "post" : "posts"} <ChevronDown className="chevron" size={14}/>
+    </summary>
+    <ul className="mt-2 grid gap-3">
+      {posts.map(post => <li key={post.source_url}>
+        <blockquote className="border-l-2 pl-3 leading-relaxed text-stone-600">“{primary(post)?.quote}”</blockquote>
+        <a className="source text-[13px]" href={post.source_url} target="_blank" rel="noopener noreferrer">
+          {date(post.published_at)} · {post.score}/100 <ArrowUpRight size={14}/>
+        </a>
+      </li>)}
+    </ul>
+  </details>;
+}
+
+function primary(item: Lead) {
+  return item.evidence.find(e => e.signal === "problem_matches") ?? item.evidence[0];
+}
+
+export function CustomerCard({ customer, label }: { customer: Customer; label: string }) {
+  const { top, more } = customer;
   return <article className="panel grid gap-4 p-5 sm:p-6">
-    <Author item={item} label={label}/>
+    <Person customer={customer} label={label}/>
     <blockquote className="font-serif text-[22px] leading-[1.32] tracking-[-.025em] sm:text-[26px]">
-      “{primary?.quote}”
+      “{primary(top)?.quote}”
     </blockquote>
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted-foreground">
-      {item.source}<span>·</span>{date(item.published_at)}
-      <a className="source sm:ml-auto" href={item.source_url} target="_blank" rel="noopener noreferrer">
+      {top.source}<span>·</span>{date(top.published_at)}
+      <a className="source sm:ml-auto" href={top.source_url} target="_blank" rel="noopener noreferrer">
         Open original post <ArrowUpRight size={15}/>
       </a>
     </div>
-    <p className="text-sm leading-relaxed text-stone-600">{item.pain_point}</p>
+    <p className="text-sm leading-relaxed text-stone-600">{top.pain_point}</p>
     <div className="flex flex-wrap gap-1.5 text-xs">
-      {Array.from(new Set(item.evidence.map(e => e.signal)), signal =>
+      {Array.from(new Set(top.evidence.map(e => e.signal)), signal =>
         <span key={signal} className="rounded-md bg-muted px-2 py-1 text-stone-600">
           {signalNames.get(signal) ?? signal.replaceAll("_", " ")}
         </span>)}
     </div>
-    <Score item={item}/>
-    {item.suggested_message && <Starter value={item.suggested_message}/>}
+    <Score item={top}/>
+    {more.length > 0 && <MorePosts posts={more}/>}
+    {top.suggested_message && <Starter value={top.suggested_message}/>}
   </article>;
 }

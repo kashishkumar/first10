@@ -39,6 +39,8 @@ from langgraph.types import Command
 from openrouter.errors import NoResponseError, OpenRouterError
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
+import people
+
 log = logging.getLogger("first10.delegation")
 SLOTS = ("researcher_x", "researcher_web_1", "researcher_web_2", "researcher_web_3")
 MAX_RESEARCHERS = len(SLOTS)
@@ -207,6 +209,11 @@ class Post(BaseModel):
     author: str
     text: str
     published_at: date | None
+    x_user: dict[str, object] | None = None
+
+    @property
+    def source(self) -> str:
+        return urlsplit(self.url).netloc.removeprefix("www.")
 
 
 class Verdict(BaseModel):
@@ -232,6 +239,7 @@ class Lead(Verdict):
     author: str | None
     published_at: date | None
     score: int
+    contact: people.Contact | None = None
 
 
 Emit = Callable[[str, dict[str, object]], None]
@@ -356,7 +364,7 @@ def rank(post: Post, verified: Verdict, semantic: float | None) -> Lead:
         **verified.model_dump(),
         score=score(explicit, semantic, context),
         score_breakdown=breakdown,
-        source=urlsplit(post.url).netloc.removeprefix("www."),
+        source=post.source,
         source_url=permalink(post.url),
         author=post.author,
         published_at=post.published_at,
@@ -601,6 +609,7 @@ class Research:
     requested: set[str] = field(default_factory=set)
     leads: dict[str, Lead] = field(default_factory=dict)
     pending: dict[str, tuple[Post, Verdict]] = field(default_factory=dict)
+    semantic: dict[str, float | None] = field(default_factory=dict)
     partial: bool = False
     plan: Plan | None = None
     problem: asyncio.Task[list[float] | None] | None = None
@@ -792,6 +801,7 @@ class Research:
                         author=hit.author,
                         text=hit.text,
                         published_at=hit.published_at,
+                        x_user=hit.user,
                     )
         return SearchBatch(
             pages=[
@@ -803,10 +813,14 @@ class Research:
             partial=partial,
         )
 
-    def publish(self, key: str, semantic: float | None) -> None:
+    def publish(
+        self, key: str, semantic: float | None, contact: people.Contact | None = None
+    ) -> None:
         post, verified = self.pending.pop(key)
         if key not in self.leads and len(self.leads) < MAX_LEADS:
             lead = rank(post, verified, semantic)
+            # At the deadline the handle and profile link are still known.
+            lead.contact = contact or people.author_contact(post.source, post.author)
             self.leads[key] = lead
             self.emit("lead", lead.model_dump(mode="json"))
 
@@ -1000,13 +1014,19 @@ class Researcher:
         self.rejected_ids.discard(candidate_id)
         self.finished = True
         self.run.pending[key] = post, verified
-        problem = await self.run.problem if self.run.problem else None
-        if problem:
-            task = self.run.post_vectors.get(key)
-            vector = await task if task is not None else await embed(post.text)
-        else:
-            vector = None
-        self.run.publish(key, similarity(problem, vector))
+        async with asyncio.TaskGroup() as group:
+            contact = group.create_task(
+                people.identify(post.source, post.author, post.text, post.x_user)
+            )
+            problem = await self.run.problem if self.run.problem else None
+            if problem:
+                task = self.run.post_vectors.get(key)
+                vector = await task if task is not None else await embed(post.text)
+            else:
+                vector = None
+            # Kept so a deadline during the contact lookup does not lose a finished score.
+            semantic = self.run.semantic[key] = similarity(problem, vector)
+        self.run.publish(key, semantic, contact.result())
         return "Saved." if key in self.run.leads else "Lead limit reached."
 
 
@@ -1210,9 +1230,9 @@ async def run(
             if not isinstance(error, TimeoutError) and not research.plan:
                 raise
             research.partial = True
-            # Qualification succeeded before the deadline. Only similarity is missing.
+            # Qualification succeeded before the deadline. Similarity or contact may be missing.
             for key in list(research.pending):
-                research.publish(key, None)
+                research.publish(key, research.semantic.get(key))
         finally:
             _embed_http.reset(token)
             background: list[asyncio.Task[object]] = [
