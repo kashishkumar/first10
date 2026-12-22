@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ArrowUpRight, ChevronDown, History, LoaderCircle, Radio } from "lucide-react";
-import { CopyButton, LeadCard } from "./lead";
-import { groups, models, recommendation, type Group, type Run, type Segment } from "./research";
+import { ContactLink, CopyButton, LeadCard } from "./lead";
+import { groups, models, recommendation, type Group, type Prospect, type Run, type Segment } from "./research";
 
 function status(run: Run, previous: boolean) {
   if (run.status === "failed") return "Search failed";
@@ -129,6 +129,40 @@ function Empty({ run, previous }: { run: Run; previous: boolean }) {
   </div>;
 }
 
+const month = new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
+
+function PersonFacts({ person }: { person: Prospect }) {
+  const facts = [
+    person.location,
+    person.since && `In role since ${month.format(new Date(`${person.since}-01T00:00:00Z`))}`,
+    person.followers && `${Number(person.followers).toLocaleString("en-US")} LinkedIn followers`,
+  ].filter(Boolean);
+  if (!facts.length) return null;
+  return <p className="mt-1 text-[12px] leading-snug text-muted-foreground">{facts.join(" · ")}</p>;
+}
+
+function Prospects({ people }: { people: Prospect[] }) {
+  if (!people.length) return null;
+  return <section aria-labelledby="prospects" className="grid gap-3">
+    <div>
+      <h2 id="prospects" className="font-serif text-xl">People to contact</h2>
+      <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
+        Their job fits these buyers. They haven’t shown any interest yet, so they aren’t scored or counted as leads.
+      </p>
+    </div>
+    <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {people.map(person => <li key={person.url} className="panel flex flex-col items-start gap-3 p-4">
+        <div className="min-w-0 flex-1">
+          <h3 className="leading-tight font-semibold">{person.name}</h3>
+          <p className="mt-1 text-[13px] leading-snug text-stone-600">{person.headline}</p>
+          <PersonFacts person={person}/>
+        </div>
+        <ContactLink site="LinkedIn" href={person.url}/>
+      </li>)}
+    </ul>
+  </section>;
+}
+
 function Leads({ run, previous }: { run: Run; previous: boolean }) {
   const [filter, choose] = useState<Filter>();
   const rows = groups(run);
@@ -151,6 +185,8 @@ function Leads({ run, previous }: { run: Run; previous: boolean }) {
       </div>
     </aside>
     <section aria-label="Ranked leads" className="grid min-w-0 gap-4">
+      <Prospects people={run.prospects.filter(person => !group || person.segment_id === filter)}/>
+      {visible.length > 0 && <h2 className="mt-2 font-serif text-xl">People who posted about this problem</h2>}
       {!visible.length && <Empty run={run} previous={previous}/>}
       {visible.map(item => <LeadCard key={item.source_url} item={item}
         label={labels.get(item.segment_id ?? "") ?? "Unclassified"}/>)}

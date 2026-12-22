@@ -13,7 +13,7 @@ for (const [label, id] of [
     await page.route("**/research", route => route.fulfill({ status: 429, headers }));
     await page.goto(home);
     const picker = page.getByLabel("Research model");
-    await expect(picker).toHaveValue("anthropic/claude-sonnet-5.6");
+    await expect(picker).toHaveValue("anthropic/claude-opus-5.6");
     await picker.selectOption({ label });
     await page.getByRole("textbox").fill("Staff scheduling for small restaurants");
     const sent = page.waitForRequest(req => req.method() === "POST" && req.url().endsWith("/research"));

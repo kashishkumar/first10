@@ -88,22 +88,44 @@ function Starter({ value }: { value: string }) {
   </div>;
 }
 
+const profiles = new Map([
+  ["reddit.com", ["Reddit", "https://www.reddit.com/user/"]], ["x.com", ["X", "https://x.com/"]],
+  ["github.com", ["GitHub", "https://github.com/"]], ["news.ycombinator.com", ["Hacker News", "https://news.ycombinator.com/user?id="]],
+]);
+
+export function ContactLink({ href, site }: { href: string; site: string }) {
+  return <a href={href} target="_blank" rel="noopener noreferrer"
+    className="inline-flex shrink-0 items-center gap-1 rounded-lg border bg-white px-2.5 py-1.5 text-[13px] font-medium hover:bg-muted">
+    Contact on {site} <ArrowUpRight size={14}/>
+  </a>;
+}
+
+function Author({ item, label }: { item: Lead; label: string }) {
+  const [site, base] = profiles.get(item.source) ?? [];
+  return <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="min-w-0">
+      <h3 className="text-lg leading-tight font-semibold">{item.author || "Unknown author"}</h3>
+      <p className="mt-0.5 text-[13px] font-medium text-primary">{label}</p>
+    </div>
+    {item.author && site && <ContactLink site={site} href={(base ?? "") + encodeURIComponent(item.author)}/>}
+  </div>;
+}
+
 export function LeadCard({ item, label }: { item: Lead; label: string }) {
   const primary = item.evidence.find(e => e.signal === "problem_matches") ?? item.evidence[0];
   return <article className="panel grid gap-4 p-5 sm:p-6">
+    <Author item={item} label={label}/>
     <blockquote className="font-serif text-[22px] leading-[1.32] tracking-[-.025em] sm:text-[26px]">
       “{primary?.quote}”
     </blockquote>
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted-foreground">
-      <strong className="font-semibold text-foreground">{item.author || "Unknown author"}</strong>
-      <span>·</span>{item.source}<span>·</span>{date(item.published_at)}
+      {item.source}<span>·</span>{date(item.published_at)}
       <a className="source sm:ml-auto" href={item.source_url} target="_blank" rel="noopener noreferrer">
         Open original post <ArrowUpRight size={15}/>
       </a>
     </div>
     <p className="text-sm leading-relaxed text-stone-600">{item.pain_point}</p>
     <div className="flex flex-wrap gap-1.5 text-xs">
-      <span className="rounded-md bg-orange-50 px-2 py-1 font-medium text-primary">{label}</span>
       {Array.from(new Set(item.evidence.map(e => e.signal)), signal =>
         <span key={signal} className="rounded-md bg-muted px-2 py-1 text-stone-600">
           {signalNames.get(signal) ?? signal.replaceAll("_", " ")}

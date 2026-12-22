@@ -72,6 +72,16 @@ test("unsafe links and absent evidence are skipped without losing valid results"
   expect(previous.incomplete).toBe(true);
 });
 
+test("prospects stay separate from leads, live and on replay", () => {
+  const person = { segment_id: "owner", name: "Jane Doe", headline: "Owner", url: "https://linkedin.com/in/example" };
+  const live = update("prospect", person)(run);
+  expect(live.prospects).toEqual([person]);
+  expect(live.leads).toEqual(run.leads);
+  expect(update("prospect", { ...person, url: "https://evil.test/in/x" })(run).prospects).toEqual([]);
+  expect(restore(saved.parse({ ...recorded, research_plan: { prospects: [person] } })).prospects).toEqual([person]);
+  expect(run.prospects).toEqual([]);
+});
+
 test("post ID deduplication leaves the emitted X link intact", () => {
   const links = ["https://x.com/i/status/42", "https://twitter.com/i/status/42?s=1"];
   const rows = ranked(links.map(source_url => ({ ...sample, source_url })));

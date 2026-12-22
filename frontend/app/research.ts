@@ -10,7 +10,7 @@ export const models = new Map([
   ["google/gemini-4-neon", "Gemini 4 Neon"],
   ["google/gemini-helium", "Gemini Helium"],
 ]);
-export const defaultModel = "anthropic/claude-sonnet-5.6";
+export const defaultModel = "anthropic/claude-opus-5.6";
 const segment = z.object({
   id: z.string(), label: z.string(), buyer: z.string(), user: z.string(),
   pain: z.string(), workaround: z.string(),
@@ -39,6 +39,12 @@ const lead = z.object({
   evidence: z.array(z.object({ signal: z.string(), quote: z.string().trim().min(1) })).min(1),
   segment_id: z.string().nullish(), score_breakdown: breakdown.nullish(),
 });
+const prospect = z.object({
+  segment_id: z.string(), name: z.string(), headline: z.string(),
+  location: z.string().optional().catch(undefined), since: z.string().regex(/^\d{4}-\d{2}$/).optional().catch(undefined),
+  followers: z.string().regex(/^\d+$/).optional().catch(undefined),
+  url: z.url({ protocol: /^https$/, hostname: /^(www\.)?linkedin\.com$/ }),
+});
 const progress = z.union([
   z.object({ profile }), query, z.object({ rejected: z.string() }),
   z.object({ reading: z.array(z.string()) }), z.object({ message: z.string() }),
@@ -50,11 +56,13 @@ export const saved = z.object({
   customer_profile: profile.nullish(), leads: z.array(lead.nullable().catch(null)),
   research_plan: z.object({
     sources: z.array(source).default([]), queries: z.array(query).default([]),
+    prospects: z.array(prospect).default([]).catch([]),
   }).nullish(),
 }).transform(({ leads, ...session }) => ({
   ...session, leads: leads.filter(item => item !== null), incomplete: leads.includes(null),
 }));
 export type Lead = z.infer<typeof lead>;
+export type Prospect = z.infer<typeof prospect>;
 export type Segment = z.infer<typeof segment>;
 export type Run = {
   id?: string;
@@ -66,11 +74,12 @@ export type Run = {
   reading: string[];
   messages: string[];
   leads: Lead[];
+  prospects: Prospect[];
   incomplete: boolean;
   error?: string;
 };
 export const initialRun: Run = {
-  status: "running", sources: [], queries: [], rejected: [], messages: [], reading: [], leads: [], incomplete: false,
+  status: "running", sources: [], queries: [], rejected: [], messages: [], reading: [], leads: [], prospects: [], incomplete: false,
 };
 
 function postKey(link: string) {
@@ -94,6 +103,7 @@ export function restore(data: z.infer<typeof saved>): Run {
     ...initialRun, id: data.id, status: data.status, incomplete: data.incomplete, profile: data.customer_profile ?? undefined,
     leads: ranked(data.leads), sources: data.research_plan?.sources ?? [],
     queries: data.research_plan?.queries ?? [],
+    prospects: data.research_plan?.prospects ?? [],
   };
 }
 
@@ -105,7 +115,7 @@ function logProgress(run: Run, value: z.infer<typeof progress>): Run {
   return { ...run, messages: [...new Set([...run.messages, value.message])] };
 }
 
-export const events = ["progress", "source", "lead", "done", "error"] as const;
+export const events = ["progress", "source", "lead", "prospect", "done", "error"] as const;
 export function update(type: typeof events[number], data: unknown): (run: Run) => Run {
   switch (type) {
     case "progress": {
@@ -120,6 +130,10 @@ export function update(type: typeof events[number], data: unknown): (run: Run) =
       const item = lead.safeParse(data);
       if (!item.success) return run => ({ ...run, incomplete: true });
       return run => ({ ...run, leads: ranked([...run.leads, item.data]) });
+    }
+    case "prospect": {
+      const people = z.array(prospect).catch([]).parse([data]);
+      return run => ({ ...run, prospects: [...run.prospects, ...people] });
     }
     case "done": {
       const result = z.object({ status }).parse(data);
