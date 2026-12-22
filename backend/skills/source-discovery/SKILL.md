@@ -1,13 +1,19 @@
 ---
 name: source-discovery
-description: Choose where the customer talks in public and write search queries. Use after profiling.
+description: Choose public communities and write targeted queries after profiling.
 ---
-Choose 3-5 places where this customer asks peers for help: subreddits, trade forums, community sites, GitHub issues, Hacker News. Start from the customer, not a fixed list. Also name 1-3 obvious places you skipped and why.
+Give two X recent-search queries. Use short keyword groups with OR synonyms in parentheses, e.g. (recommend OR need OR looking) (scheduling OR rota) restaurant. Include the problem and audience. Avoid URLs, date filters and repost operators.
 
-Skip LinkedIn, sites behind a login, vendor blogs and review listicles.
+Choose three distinct web sources for this customer. Use only sites where we can isolate the original author:
+- reddit.com for broad discovery across communities. Include this.
+- reddit.com/r/NAME for a specific, active subreddit where these customers ask for help. For niche audiences pick two distinct relevant subreddits alongside broad discovery.
+- news.ycombinator.com for Ask HN developer and founder questions, github.com for developer issues and discussions, agingcare.com for family caregiving questions.
+Include a specialist site when relevant. Explain each choice briefly. Name one skipped source and why.
 
-Queries:
-- 3-6 words, in the customer's vocabulary. No quotes or boolean operators.
-- Mix requests ("recommend app for X") with complaints ("X keeps failing").
-- Set `site` to a bare domain for most queries. Leave it empty for one to find unexpected communities.
-- Do not repeat a query.
+Write two different 4-9 word natural-language queries per web source in the customer's voice. Mix explicit requests for advice with complaints about current workarounds. Keep queries specific to the problem and industry. Omit site filters. Keep profile and reasons terse.
+
+Put the explicit tool or method request first for every web source. Focus on a task the product actually helps with. Search for a shared calendar or task handoff when people need coordination. Avoid generic dissatisfaction that the product could not fix. Prefer decision makers over observers.
+
+Each query has segment_id and search. Use only IDs in this profile. Cover every segment in web queries and include two queries for X. Vary the pain or workflow by segment. Search only public problem terms, never company or contact details, traction, geographic addresses or the founder's words verbatim.
+
+On reddit.com make the FIRST query a plain, broad how-to question describing the product's core task, e.g. "How do you test AI agents before shipping?" or "How do small restaurants schedule staff?" Assign it to the primary segment. Save narrower terms for other queries. For developer products always include either github.com or news.ycombinator.com in addition to Reddit. For each segment, target people doing the job who have a concrete unresolved obstacle. Avoid surveys and vendor discussions.

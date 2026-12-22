@@ -1,0 +1,287 @@
+{
+  "date_pt": "2026-12-21",
+  "model": "anthropic/claude-sonnet-5.6",
+  "embedding_model": "openai/text-embedding-3-small",
+  "agent_sha256": "3f7cdfd32e4ffdc12851d6785d44f8f68961e63a59a55f032231d0e0eba4a03f",
+  "method": "One sequential CLI trial per idea using real Deep Agents, OpenRouter and Parallel. Event timestamps in seconds from run start. Baseline comes from hybrid_ranking.json, measured separately. The deployment revision removes a final summary call and handles late provider failures. Timings below precede that change.",
+  "limitations": "X attempted both queries but was unavailable. Live X extraction and submission are unverified. Counts reflect quote-verified leads. Three eldercare results were less specific to siblings. These trials all exceeded the 15 second target.",
+  "runs": [
+    {
+      "id": "agents",
+      "baseline_first_s": 10.93,
+      "first_lead_s": 19.43,
+      "total_s": 23.08,
+      "status": "partial",
+      "researchers": {
+        "researcher_x": "x.com",
+        "researcher_web_1": "reddit.com",
+        "researcher_web_2": "reddit.com/r/AI_Agents",
+        "researcher_web_3": "github.com"
+      },
+      "queries": 8,
+      "queries_per_segment": {
+        "builders": 4,
+        "support": 3,
+        "agencies": 1
+      },
+      "posts_requested": 9,
+      "lead_count": 5,
+      "full_scores": 5,
+      "trace": [
+        "6.58 planner save_plan sources=4",
+        "8.88 planner task start researcher_web_2 active=1",
+        "8.89 planner task start researcher_x active=2",
+        "8.89 planner task start researcher_web_1 active=3",
+        "8.89 planner task start researcher_web_3 active=4",
+        "9.99 researcher_web_2 search_web",
+        "10.04 researcher_web_1 search_web",
+        "10.09 researcher_x search_web",
+        "10.10 researcher_web_3 search_web",
+        "11.86 planner task end researcher_x active=3",
+        "13.13 researcher_web_1 extract_pages",
+        "13.33 researcher_web_2 extract_pages",
+        "13.64 researcher_web_3 extract_pages",
+        "19.05 researcher_web_2 save_lead id=6",
+        "19.06 researcher_web_2 save_lead id=12",
+        "19.47 researcher_web_1 save_lead id=15",
+        "19.93 researcher_web_3 save_lead id=1",
+        "19.93 researcher_web_3 save_lead id=7",
+        "21.41 planner task end researcher_web_2 active=2",
+        "22.15 planner task end researcher_web_1 active=1",
+        "22.31 planner task end researcher_web_3 active=0"
+      ],
+      "leads": [
+        {
+          "at_s": 19.43,
+          "source_url": "https://www.reddit.com/r/AI_Agents/comments/1xwt5vj/our_voice_agent_passes_every_metric_we_wrote_and/",
+          "score": 49,
+          "segment_id": "support",
+          "quotes": 4
+        },
+        {
+          "at_s": 19.49,
+          "source_url": "https://www.reddit.com/r/AI_Agents/comments/1y8n9kp/how_do_you_test_an_agent_before_you_let_it_touch/",
+          "score": 52,
+          "segment_id": "builders",
+          "quotes": 4
+        },
+        {
+          "at_s": 19.94,
+          "source_url": "https://www.reddit.com/r/LLMDevs/comments/1xddioz/how_do_you_test_your_ai_chatbot_before_going_live/",
+          "score": 49,
+          "segment_id": "support",
+          "quotes": 3
+        },
+        {
+          "at_s": 20.5,
+          "source_url": "https://github.com/google/adk-python/issues/4193",
+          "score": 47,
+          "segment_id": "builders",
+          "quotes": 4
+        },
+        {
+          "at_s": 20.84,
+          "source_url": "https://github.com/microsoft/agent-framework/discussions/10745",
+          "score": 47,
+          "segment_id": "builders",
+          "quotes": 3
+        }
+      ]
+    },
+    {
+      "id": "restaurant",
+      "baseline_first_s": 9.98,
+      "first_lead_s": 19.41,
+      "total_s": 22.94,
+      "status": "partial",
+      "researchers": {
+        "researcher_x": "x.com",
+        "researcher_web_1": "reddit.com",
+        "researcher_web_2": "reddit.com/r/restaurantowners",
+        "researcher_web_3": "reddit.com/r/Restaurant_Managers"
+      },
+      "queries": 8,
+      "queries_per_segment": {
+        "owner": 4,
+        "manager": 4
+      },
+      "posts_requested": 9,
+      "lead_count": 7,
+      "full_scores": 7,
+      "trace": [
+        "6.09 planner save_plan sources=4",
+        "8.50 planner task start researcher_web_2 active=1",
+        "8.50 planner task start researcher_web_1 active=2",
+        "8.50 planner task start researcher_x active=3",
+        "8.51 planner task start researcher_web_3 active=4",
+        "9.64 researcher_web_1 search_web",
+        "9.67 researcher_x search_web",
+        "9.68 researcher_web_3 search_web",
+        "9.69 researcher_web_2 search_web",
+        "11.47 planner task end researcher_x active=3",
+        "11.85 researcher_web_3 extract_pages",
+        "12.02 researcher_web_2 extract_pages",
+        "12.93 researcher_web_1 extract_pages",
+        "18.89 researcher_web_3 save_lead id=1",
+        "18.90 researcher_web_3 save_lead id=3",
+        "19.30 researcher_web_1 save_lead id=5",
+        "19.30 researcher_web_1 save_lead id=2",
+        "20.27 planner task end researcher_web_3 active=2",
+        "20.74 researcher_web_2 save_lead id=4",
+        "20.75 researcher_web_2 save_lead id=3",
+        "20.75 researcher_web_2 save_lead id=5",
+        "22.18 planner task end researcher_web_1 active=1",
+        "22.23 planner task end researcher_web_2 active=0"
+      ],
+      "leads": [
+        {
+          "at_s": 19.41,
+          "source_url": "https://www.reddit.com/r/Restaurant_Managers/comments/1loefnr/staff_scheduling/",
+          "score": 68,
+          "segment_id": null,
+          "quotes": 5
+        },
+        {
+          "at_s": 19.41,
+          "source_url": "https://www.reddit.com/r/Restaurant_Managers/comments/1qr3y9p/a_brand_new_restaurant_manager/",
+          "score": 36,
+          "segment_id": "manager",
+          "quotes": 3
+        },
+        {
+          "at_s": 19.71,
+          "source_url": "https://www.reddit.com/r/BarOwners/comments/1y7fam7/moving_off_the_group_chat_schedule_photo_what/",
+          "score": 71,
+          "segment_id": "owner",
+          "quotes": 6
+        },
+        {
+          "at_s": 19.75,
+          "source_url": "https://www.reddit.com/r/managers/comments/1t7yf2i/help_the_nightmare_of_planning_shifts_in_a_small/",
+          "score": 51,
+          "segment_id": "owner",
+          "quotes": 4
+        },
+        {
+          "at_s": 21.21,
+          "source_url": "https://www.reddit.com/r/restaurantowners/comments/1x71gpf/opened_a_second_site_and_restaurant_employee/",
+          "score": 70,
+          "segment_id": "owner",
+          "quotes": 5
+        },
+        {
+          "at_s": 21.24,
+          "source_url": "https://www.reddit.com/r/restaurantowners/comments/1ydhqx3/restaurant_management_software_for_4_locations/",
+          "score": 62,
+          "segment_id": null,
+          "quotes": 4
+        },
+        {
+          "at_s": 21.26,
+          "source_url": "https://www.reddit.com/r/restaurantowners/comments/1riyeq4/my_resto_group_chat_isnt_working_how_do_you/",
+          "score": 47,
+          "segment_id": "manager",
+          "quotes": 4
+        }
+      ]
+    },
+    {
+      "id": "eldercare",
+      "baseline_first_s": 10.45,
+      "first_lead_s": 20.9,
+      "total_s": 24.72,
+      "status": "partial",
+      "researchers": {
+        "researcher_x": "x.com",
+        "researcher_web_1": "reddit.com",
+        "researcher_web_2": "reddit.com/r/AgingParents",
+        "researcher_web_3": "agingcare.com"
+      },
+      "queries": 8,
+      "queries_per_segment": {
+        "primary": 3,
+        "distance": 2,
+        "rotation": 3
+      },
+      "posts_requested": 9,
+      "lead_count": 7,
+      "full_scores": 7,
+      "trace": [
+        "6.57 planner save_plan sources=4",
+        "8.96 planner task start researcher_web_2 active=1",
+        "8.96 planner task start researcher_web_1 active=2",
+        "8.97 planner task start researcher_web_3 active=3",
+        "8.97 planner task start researcher_x active=4",
+        "10.19 researcher_web_1 search_web",
+        "10.25 researcher_x search_web",
+        "10.32 researcher_web_2 search_web",
+        "10.36 researcher_web_3 search_web",
+        "11.82 planner task end researcher_x active=3",
+        "12.85 researcher_web_1 extract_pages",
+        "13.25 researcher_web_2 extract_pages",
+        "13.38 researcher_web_3 extract_pages",
+        "20.44 researcher_web_3 save_lead id=7",
+        "20.45 researcher_web_3 save_lead id=8",
+        "21.52 researcher_web_1 save_lead id=1",
+        "21.53 researcher_web_1 save_lead id=3",
+        "21.53 researcher_web_1 save_lead id=9",
+        "21.54 researcher_web_2 save_lead id=10",
+        "21.55 researcher_web_2 save_lead id=3",
+        "22.34 planner task end researcher_web_3 active=2",
+        "23.10 planner task end researcher_web_1 active=1",
+        "23.83 planner task end researcher_web_2 active=0"
+      ],
+      "leads": [
+        {
+          "at_s": 20.9,
+          "source_url": "https://www.agingcare.com/questions/siblings-caring-for-aging-dad-cant-meet-in-person-or-electronically-text-threads-get-way-too-long-fo-499377.htm",
+          "score": 49,
+          "segment_id": null,
+          "quotes": 3
+        },
+        {
+          "at_s": 20.92,
+          "source_url": "https://www.agingcare.com/questions/stressed-about-paperwork-about-my-father-in-need-need-tips-499738.htm",
+          "score": 46,
+          "segment_id": null,
+          "quotes": 2
+        },
+        {
+          "at_s": 21.94,
+          "source_url": "https://www.reddit.com/r/AgingParents/comments/1tdfxh4/caregiver_daily_reports/",
+          "score": 40,
+          "segment_id": "distance",
+          "quotes": 3
+        },
+        {
+          "at_s": 21.97,
+          "source_url": "https://www.reddit.com/r/AgingParents/comments/1x23fxj/division_of_responsibility_among_siblings/",
+          "score": 74,
+          "segment_id": "primary",
+          "quotes": 5
+        },
+        {
+          "at_s": 22.06,
+          "source_url": "https://www.reddit.com/r/CaregiverSupport/comments/1t7ce6b/daughter_responsible_sibling_administrator/",
+          "score": 43,
+          "segment_id": "primary",
+          "quotes": 4
+        },
+        {
+          "at_s": 22.07,
+          "source_url": "https://www.reddit.com/r/AgingParents/comments/1ex5hig/calendarfamily_communications_app_recommendations/",
+          "score": 36,
+          "segment_id": null,
+          "quotes": 2
+        },
+        {
+          "at_s": 22.27,
+          "source_url": "https://www.reddit.com/r/CaregiverSupport/comments/1ricuz1/how_are_you_and_your_siblings_coordinating_care_for/",
+          "score": 51,
+          "segment_id": null,
+          "quotes": 3
+        }
+      ]
+    }
+  ]
+}
