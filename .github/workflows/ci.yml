@@ -51,3 +51,19 @@ jobs:
       - run: bun run typecheck
       - run: bun run test
       - run: bun run build
+
+  # Runs no project code, so the write token is never exposed to updated packages.
+  merge-dependabot:
+    needs: [backend, frontend]
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - run: gh pr merge "$PR" --squash --match-head-commit "$HEAD"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.html_url }}
+          HEAD: ${{ github.event.pull_request.head.sha }}

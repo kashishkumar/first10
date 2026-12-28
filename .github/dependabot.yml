@@ -1,4 +1,4 @@
-# One grouped pull request a month. Major versions are upgraded by hand.
+# Monthly grouped updates. CI merges them when it passes. Major versions are upgraded by hand.
 version: 2
 updates:
   - package-ecosystem: uv
