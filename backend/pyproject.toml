@@ -5,7 +5,7 @@ requires-python = ">=3.13"
 dependencies = [
     "deepagents>=0.7.54",
     "fastapi>=0.168.4",
-    "httpx>=0.28.1",
+    "httpx>=0.29.0",
     "langchain-openrouter>=0.3.1",
     "supabase>=2.34.3",
     "uvicorn>=0.58.0",
