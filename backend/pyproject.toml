@@ -3,7 +3,7 @@ name = "first10-backend"
 version = "0.1.0"
 requires-python = ">=3.13"
 dependencies = [
-    "deepagents>=0.7.54",
+    "deepagents>=0.7.56",
     "fastapi>=0.168.4",
     "httpx>=0.29.0",
     "langchain-openrouter>=0.3.1",
