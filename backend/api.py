@@ -96,13 +96,16 @@ def details(description: str) -> dict[str, str]:
         key, _, value = part.strip().partition(":")
         fields.setdefault(key, value.strip())
     title = fields.get("Title", "")
+    generic = {"self-employed", "freelance"}
+    if title.lower() in generic:
+        title = ""
     company = fields.get("Company Name", "")
     # Some current positions have the exact title after the company name.
     if title and not company:
         position = fields.get("Position", "").split("  ", 1)[0]
         if position.endswith(" " + title):
             company = position.removesuffix(" " + title).strip()
-    if company and company.lower() not in {"self-employed", "freelance"}:
+    if company and company.lower() not in generic:
         found["company"] = company
     if title or "company" in found:
         found["headline"] = " · ".join(filter(None, [title, found.get("company")]))

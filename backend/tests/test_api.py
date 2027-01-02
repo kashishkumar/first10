@@ -497,6 +497,8 @@ async def test_prospects_are_distinct_linkedin_people_with_a_role(
             {**person("bad"), "url": "javascript:alert(1)"},
             {**person("fake"), "url": "https://linkedin.com.evil.test/in/fake"},
             person("no-role", "Connection Count: 3"),
+            person("generic", "Title: Freelance"),
+            person("generic-two", "Title: Self-Employed | Company Name: Freelance"),
             person("a", "Follower Count: 2 | Title: Owner | Company Name: Freelance"),
             *(person(slug) for slug in "abcd"),
         ]
