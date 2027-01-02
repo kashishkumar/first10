@@ -285,7 +285,11 @@ async def health() -> dict[str, bool]:
 
 
 @app.post("/research")
-async def start(request: ResearchRequest, response: Response) -> dict[str, str]:
+async def start(
+    request: ResearchRequest,
+    response: Response,
+    authorization: Annotated[str, Header()] = "",
+) -> dict[str, str]:
     if capacity.locked():
         raise HTTPException(429, "Research at capacity. Try again shortly.")
     await capacity.acquire()
@@ -304,7 +308,12 @@ async def start(request: ResearchRequest, response: Response) -> dict[str, str]:
     tasks.add(task)
     task.add_done_callback(tasks.discard)
     task.add_done_callback(lambda _: capacity.release())
-    if os.getenv("FIRST10_TREG_TOKEN"):
+    access = os.getenv("FIRST10_LOOKUP_ACCESS")
+    if (
+        access
+        and os.getenv("FIRST10_TREG_TOKEN")
+        and secrets.compare_digest(authorization.encode(), f"Bearer {access}".encode())
+    ):
         response.headers["Cache-Control"] = "private, no-store"
         stream.owner_key = secrets.token_urlsafe(32)
         return {"id": session_id, "owner_key": stream.owner_key}

@@ -365,6 +365,20 @@ def test_location_is_separate_from_role_start_and_inference() -> None:
     )
 
 
+@pytest.mark.parametrize("access", ["", "Bearer wrong"])
+async def test_public_research_cannot_enable_lookup(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, access: str
+) -> None:
+    monkeypatch.setenv("FIRST10_TREG_TOKEN", "test-only")
+    monkeypatch.setenv("FIRST10_LOOKUP_ACCESS", "private-test")
+    created = await client.post(
+        "/research", json=START, headers={"Authorization": access}
+    )
+    assert created.json() == {"id": SESSION}
+    assert not api.streams[SESSION].owner_key
+    await asyncio.gather(*api.tasks)
+
+
 async def test_private_lookup_only_for_returned_people(
     client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -379,7 +393,10 @@ async def test_private_lookup_only_for_returned_people(
     monkeypatch.setattr(agent, "run", run)
     lookup = AsyncMock(side_effect=[httpx.ReadTimeout("timeout"), "jane@diner.test"])
     monkeypatch.setattr(people, "prospect_email", lookup)
-    created = await client.post("/research", json=START)
+    monkeypatch.setenv("FIRST10_LOOKUP_ACCESS", "private-test")
+    created = await client.post(
+        "/research", json=START, headers={"Authorization": "Bearer private-test"}
+    )
     key = created.json()["owner_key"]
     assert "no-store" in created.headers["cache-control"]
     await asyncio.gather(*api.tasks)
@@ -457,8 +474,11 @@ async def test_work_email_requires_verified_name_and_employer(
         assert await people.prospect_email(identity, profile, "retry-id") is None
     result.update(output=match, _treg={"verification": {"verdict": "catch_all"}})
     assert await people.prospect_email(identity, profile, "retry-id") is None
-    result.update(_treg={"verification": {"verdict": "valid", "checked": False}})
-    assert await people.prospect_email(identity, profile, "retry-id") is None
+    for checked in (False, "false", "true", None, 0, 1):
+        result.update(_treg={"verification": {"verdict": "valid", "checked": checked}})
+        assert await people.prospect_email(identity, profile, "retry-id") is None
+    result.update(_treg={"verification": {"verdict": "valid", "checked": True}})
+    assert await people.prospect_email(identity, profile, "retry-id") == "jane@diner.com"
 
 
 async def test_prospects_are_distinct_linkedin_people_with_a_role(

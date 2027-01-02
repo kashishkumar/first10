@@ -608,7 +608,7 @@ async def prospect_email(
     check = result.metadata.get("verification")
     if check is not None and (
         not isinstance(check, dict)
-        or check.get("checked") is False
+        or check.get("checked") is not True
         or check.get("verdict") != "valid"
     ):
         return None
