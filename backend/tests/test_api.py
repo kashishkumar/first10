@@ -9,6 +9,7 @@ import pytest
 
 import agent
 import api
+import people
 import storage
 
 pytestmark = pytest.mark.anyio
@@ -86,6 +87,7 @@ def anyio_backend() -> str:
 
 @pytest.fixture(autouse=True)
 def session(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
+    monkeypatch.delenv("FIRST10_TREG_TOKEN", raising=False)
     row: dict[str, object] = {}
     leads: list[dict[str, object]] = []
 
@@ -338,6 +340,125 @@ async def test_people_search_failure_keeps_the_run_done(
     response = await client.get(f"/research/{SESSION}/events")
     assert events(response)[-1] == ("done", {"status": "done"})
     assert ("lead", FIRST) in events(response) and "private" not in response.text
+
+
+def test_location_is_separate_from_role_start_and_inference() -> None:
+    inferred = "Inferred Location: Leicester, England, United Kingdom GB  England City of Leicester"
+    assert api.details(inferred) == {
+        "inferred_location": "Leicester, England, United Kingdom"
+    }
+    assert api.details(f"Location: Pune, India | {inferred}") == {
+        "location": "Pune, India"
+    }
+    assert api.details(
+        f"Position: Diner Owner  2025-02-01 Sheffield, England | {inferred}"
+    ) == {"since": "2025-02", "location": "Sheffield, England"}
+    assert api.details(f"Position: Diner Owner  2025-02-01 | {inferred}") == {
+        "since": "2025-02",
+        "inferred_location": "Leicester, England, United Kingdom",
+    }
+    assert (
+        api.details(
+            "Company Location: Ohio | Position: Owner 2024-18-10 | Location: Unknown"
+        )
+        == {}
+    )
+
+
+async def test_private_lookup_only_for_returned_people(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FIRST10_TREG_TOKEN", "test-only")
+    prospect = {**PROSPECT, "company": "Diner"}
+    monkeypatch.setattr(api, "find_prospects", AsyncMock(return_value=[prospect]))
+
+    async def run(startup: str, emit: agent.Emit, model: agent.Model):
+        emit("progress", {"profile": PROFILE})
+        return "done", []
+
+    monkeypatch.setattr(agent, "run", run)
+    lookup = AsyncMock(side_effect=[httpx.ReadTimeout("timeout"), "jane@diner.test"])
+    monkeypatch.setattr(people, "prospect_email", lookup)
+    created = await client.post("/research", json=START)
+    key = created.json()["owner_key"]
+    assert "no-store" in created.headers["cache-control"]
+    await asyncio.gather(*api.tasks)
+    run_url = f"/research/{SESSION}"
+    url = run_url + "/email"
+    body = {"url": PROSPECT["url"]}
+    headers = {"Authorization": f"Bearer {key}"}
+    assert (await client.post(url, json=body)).status_code == 403
+    assert (
+        await client.post(url, json=body, headers={"Authorization": "Bearer wrong"})
+    ).status_code == 403
+    assert (
+        await client.post(
+            url, json={"url": "https://linkedin.com/in/other"}, headers=headers
+        )
+    ).status_code == 404
+    lookup.assert_not_called()
+    assert (await client.post(url, json=body, headers=headers)).status_code == 503
+    for _ in range(2):
+        response = await client.post(url, json=body, headers=headers)
+        assert response.json() == {"email": "jane@diner.test"}
+        assert "no-store" in response.headers["cache-control"]
+    assert lookup.call_count == 2
+    assert lookup.call_args_list[0] == lookup.call_args_list[1]
+    for path in ("", "/events"):
+        public = await client.get(run_url + path)
+        assert key not in public.text and "jane@diner.test" not in public.text
+    api.streams.clear()
+    assert (await client.post(url, json=body, headers=headers)).status_code == 404
+
+
+async def test_work_email_requires_verified_name_and_employer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    position = api.details("Title: Owner | Position: Diner Owner  2024-02-01 Paris")
+    assert position["company"] == "Diner"
+    assert "company" not in api.details(
+        "Title: Owner | Position: Diner Manager  2024-02-01 Paris"
+    )
+    identity = people.Identity("Jane Doe", "Diner", None)
+    profile = "https://linkedin.com/in/example"
+    match = {
+        "email": "jane@diner.com",
+        "verified": True,
+        "first_name": "Jane",
+        "last_name": "Doe",
+    }
+    result: dict[str, object] = {"output": match}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://treg.to/call/treg.people.email.find:free"
+        assert request.extensions["timeout"]["read"] == 30
+        assert request.headers["Idempotency-Key"] == "retry-id"
+        assert json.loads(request.content) == {"linkedin_url": profile}
+        return httpx.Response(200, json=result)
+
+    original = httpx.AsyncClient
+    monkeypatch.setenv("FIRST10_TREG_TOKEN", "test-only")
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **kw: original(transport=httpx.MockTransport(handle), **kw),
+    )
+    assert (
+        await people.prospect_email(identity, profile, "retry-id") == "jane@diner.com"
+    )
+    for patch in (
+        {"verified": False},
+        {"verified": None},
+        {"first_name": "Janet"},
+        {"email": "jane@old.com"},
+        {"email": "jane@diner.other.com"},
+    ):
+        result["output"] = {**match, **patch}
+        assert await people.prospect_email(identity, profile, "retry-id") is None
+    result.update(output=match, _treg={"verification": {"verdict": "catch_all"}})
+    assert await people.prospect_email(identity, profile, "retry-id") is None
+    result.update(_treg={"verification": {"verdict": "valid", "checked": False}})
+    assert await people.prospect_email(identity, profile, "retry-id") is None
 
 
 async def test_prospects_are_distinct_linkedin_people_with_a_role(

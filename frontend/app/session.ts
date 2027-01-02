@@ -11,13 +11,22 @@ const failures = new Map([
   [503, "Saved runs are temporarily unavailable. Please try again shortly."],
 ]);
 
-async function request(path: string, init: RequestInit): Promise<unknown> {
+async function request(path: string, init: RequestInit, timeout = 15000): Promise<unknown> {
   if (!endpoint) throw new Error("The research API address is missing.");
   const response = await fetch(endpoint + "/research" + path, {
-    ...init, cache: "no-store", signal: AbortSignal.timeout(15000),
+    ...init, cache: "no-store", signal: AbortSignal.timeout(timeout),
   });
   if (!response.ok) throw new Error(failures.get(response.status) ?? "Research is unavailable. Try again later.");
   return response.json();
+}
+
+export async function lookupEmail(id: string, ownerKey: string, url: string) {
+  const data = await request("/" + id + "/email", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + ownerKey },
+    body: JSON.stringify({ url }),
+  }, 35000);
+  return z.object({ email: z.email().nullable() }).parse(data).email;
 }
 
 function failure(error: unknown) {
@@ -100,9 +109,9 @@ export function useResearch() {
       const response = await request("", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ startup_description: idea, model }) });
       if (!active.current) return;
-      const { id } = z.object({ id: sessionId }).parse(response);
+      const { id, owner_key } = z.object({ id: sessionId, owner_key: z.string().optional() }).parse(response);
       history.replaceState(null, "", "?run=" + id);
-      setView({ kind: "live", idea, model, run: { ...initialRun, id } });
+      setView({ kind: "live", idea, model, run: { ...initialRun, id, ownerKey: owner_key } });
       close.current = subscribe(
         id,
         apply => { setView(p => p.kind === "live" ? { ...p, run: apply(p.run) } : p); },

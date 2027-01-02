@@ -40,8 +40,11 @@ const lead = z.object({
   segment_id: z.string().nullish(), score_breakdown: breakdown.nullish(),
 });
 const prospect = z.object({
+  can_lookup_email: z.boolean().optional(),
   segment_id: z.string(), name: z.string(), headline: z.string(),
-  location: z.string().optional().catch(undefined), since: z.string().regex(/^\d{4}-\d{2}$/).optional().catch(undefined),
+  location: z.string().trim().optional().catch(undefined),
+  inferred_location: z.string().trim().optional().catch(undefined),
+  since: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional().catch(undefined),
   followers: z.string().regex(/^\d+$/).optional().catch(undefined),
   url: z.url({ protocol: /^https$/, hostname: /^(www\.)?linkedin\.com$/ }),
 });
@@ -66,6 +69,7 @@ export type Prospect = z.infer<typeof prospect>;
 export type Segment = z.infer<typeof segment>;
 export type Run = {
   id?: string;
+  ownerKey?: string;
   status: z.infer<typeof status>;
   profile?: z.infer<typeof profile>;
   sources: z.infer<typeof source>[];

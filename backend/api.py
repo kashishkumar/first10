@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 import re
+import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -10,12 +11,13 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, StringConstraints
 
 import agent
+import people
 import storage
 
 
@@ -37,7 +39,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=sorted(origins),
     allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type", "Last-Event-ID"],
+    allow_headers=["Content-Type", "Last-Event-ID", "Authorization"],
 )
 log = logging.getLogger(__name__)
 
@@ -51,6 +53,11 @@ class ResearchRequest(BaseModel):
 
 @dataclass
 class Stream:
+    owner_key: str = field(default="", repr=False)
+    contacts: dict[str, tuple[people.Identity, str]] = field(default_factory=dict)
+    emails: dict[str, asyncio.Task[str | None]] = field(
+        default_factory=dict, repr=False
+    )
     events: list[ServerSentEvent] = field(default_factory=list[ServerSentEvent])
     _notify: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -82,25 +89,46 @@ class People(BaseModel):
     entities: list[Person]
 
 
-def headline(description: str) -> str:
-    """Parallel returns the LinkedIn record as "Title: X | Company Name: Y | ..."."""
-    parts: list[str] = []
-    for key in ("Title", "Company Name"):
-        match = re.search(rf"(?:^|\| ){key}: ([^|]+)", description)
-        value = match[1].strip() if match else ""
-        if value and value.lower() not in ("self-employed", "freelance"):
-            parts.append(value)
-    return " · ".join(parts)
-
-
 def details(description: str) -> dict[str, str]:
-    """Location, start date and audience from Parallel's "Position: ... | Follower Count: N" fields."""
     found: dict[str, str] = {}
-    position = re.search(r"(?:^|\| )Position: ([^|]+)", description)
-    if position and (dated := re.search(r"\b(\d{4})-(\d{2})-\d{2}\s+(.*)$", position[1].strip())):
-        found["since"] = f"{dated[1]}-{dated[2]}"
-        if location := dated[3].strip():
-            found["location"] = location[:80]
+    fields: dict[str, str] = {}
+    for part in description.split("|"):
+        key, _, value = part.strip().partition(":")
+        fields.setdefault(key, value.strip())
+    title = fields.get("Title", "")
+    company = fields.get("Company Name", "")
+    # Some current positions have the exact title after the company name.
+    if title and not company:
+        position = fields.get("Position", "").split("  ", 1)[0]
+        if position.endswith(" " + title):
+            company = position.removesuffix(" " + title).strip()
+    if company and company.lower() not in {"self-employed", "freelance"}:
+        found["company"] = company
+    if title or "company" in found:
+        found["headline"] = " · ".join(filter(None, [title, found.get("company")]))
+    dated = re.search(
+        r"\b(\d{4}-(?:0[1-9]|1[0-2]))-\d{2}(?:\s+(.*))?$", fields.get("Position", "")
+    )
+    if dated:
+        found["since"] = dated[1]
+    # Parallel appends a country code and duplicate administrative areas.
+    inferred = re.split(
+        r" [A-Z]{2}  +", fields.get("Inferred Location", ""), maxsplit=1
+    )[0]
+    for key, location in (
+        ("location", fields.get("Location")),
+        ("location", dated[2] if dated else None),
+        ("inferred_location", inferred),
+    ):
+        if location and location.lower() not in {
+            "unknown",
+            "n/a",
+            "none",
+            "null",
+            "remote",
+        }:
+            found[key] = location[:80]
+            break
     followers = re.search(r"(?:^|\| )Follower Count: (\d+)", description)
     if followers:
         found["followers"] = followers[1]
@@ -108,7 +136,7 @@ def details(description: str) -> dict[str, str]:
 
 
 async def find_prospects(profile: agent.Profile) -> list[dict[str, object]]:
-    """People who fit each buyer. They have not posted, so they are never leads."""
+    """Job-title matches are independent of verified posts."""
     async with httpx.AsyncClient(
         base_url="https://api.parallel.ai",
         headers={
@@ -135,17 +163,17 @@ async def find_prospects(profile: agent.Profile) -> list[dict[str, object]]:
         )
     seen: set[str] = set()
     prospects: list[dict[str, object]] = []
-    for segment, people in zip(profile.segments, results, strict=True):
-        if isinstance(people, BaseException):
-            log.error("People search failed: %s", type(people).__name__)
+    for segment, matches in zip(profile.segments, results, strict=True):
+        if isinstance(matches, BaseException):
+            log.error("People search failed: %s", type(matches).__name__)
             continue
         kept = 0
-        for person in people:
+        for person in matches:
             url = urlsplit(person.url)
-            role = headline(person.description)
+            facts = details(person.description)
             if (
                 kept == PROSPECTS_PER_SEGMENT
-                or not role
+                or not facts.get("headline")
                 or person.url in seen
                 or url.scheme != "https"
                 or url.netloc.removeprefix("www.") != "linkedin.com"
@@ -158,9 +186,8 @@ async def find_prospects(profile: agent.Profile) -> list[dict[str, object]]:
                 {
                     "segment_id": segment.id,
                     "name": person.name,
-                    "headline": role,
                     "url": person.url,
-                    **details(person.description),
+                    **facts,
                 }
             )
     return prospects
@@ -185,6 +212,17 @@ async def research(session_id: str, request: ResearchRequest, stream: Stream) ->
             stream.emit("progress", {"message": "People search returned no one"})
         prospects.extend(found)
         for prospect in found:
+            if stream.owner_key and prospect.get("company"):
+                contact = people.Contact.model_validate(
+                    {"display_name": prospect["name"], "company": prospect["company"]}
+                )
+                claim = people.claimed_identity(contact)
+                if claim and claim.company:
+                    stream.contacts[str(prospect["url"])] = (
+                        people.Identity(claim.name, claim.company, None),
+                        secrets.token_hex(16),
+                    )
+                    prospect["can_lookup_email"] = True
             stream.emit("prospect", prospect)
 
     def emit(kind: str, data: dict[str, object]) -> None:
@@ -247,7 +285,7 @@ async def health() -> dict[str, bool]:
 
 
 @app.post("/research")
-async def start(request: ResearchRequest) -> dict[str, str]:
+async def start(request: ResearchRequest, response: Response) -> dict[str, str]:
     if capacity.locked():
         raise HTTPException(429, "Research at capacity. Try again shortly.")
     await capacity.acquire()
@@ -266,6 +304,10 @@ async def start(request: ResearchRequest) -> dict[str, str]:
     tasks.add(task)
     task.add_done_callback(tasks.discard)
     task.add_done_callback(lambda _: capacity.release())
+    if os.getenv("FIRST10_TREG_TOKEN"):
+        response.headers["Cache-Control"] = "private, no-store"
+        stream.owner_key = secrets.token_urlsafe(32)
+        return {"id": session_id, "owner_key": stream.owner_key}
     return {"id": session_id}
 
 
@@ -274,6 +316,39 @@ async def live_stream(session_id: UUID) -> Stream:
     if stream is None:
         raise HTTPException(404, "Stream not found")
     return stream
+
+
+class EmailRequest(BaseModel):
+    url: str
+
+
+@app.post("/research/{session_id}/email")
+async def lookup_email(
+    request: EmailRequest,
+    response: Response,
+    stream: Annotated[Stream, Depends(live_stream)],
+    authorization: Annotated[str, Header()] = "",
+) -> dict[str, str | None]:
+    if not stream.owner_key or not secrets.compare_digest(
+        authorization.encode(), f"Bearer {stream.owner_key}".encode()
+    ):
+        raise HTTPException(403, "Only the live run owner can look up email")
+    contact = stream.contacts.get(request.url)
+    if contact is None:
+        raise HTTPException(404, "No eligible prospect")
+    response.headers["Cache-Control"] = "private, no-store"
+    task = stream.emails.get(request.url)
+    if task is None:
+        identity, request_id = contact
+        task = stream.emails[request.url] = asyncio.create_task(
+            people.prospect_email(identity, request.url, request_id)
+        )
+    try:
+        return {"email": await asyncio.shield(task)}
+    except (httpx.HTTPError, ValueError, TimeoutError):
+        if stream.emails.get(request.url) is task:
+            del stream.emails[request.url]
+        raise HTTPException(503, "Email lookup unavailable") from None
 
 
 @app.get("/research/{session_id}/events", response_class=EventSourceResponse)

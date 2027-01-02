@@ -14,6 +14,7 @@ from pydantic import (
     BaseModel,
     BeforeValidator,
     Field,
+    StrictBool,
     ValidationError,
     computed_field,
     model_validator,
@@ -566,6 +567,60 @@ async def hunter_email(identity: Identity) -> WorkEmail | None:
     ):
         return None
     return WorkEmail(email, "hunter")
+
+
+class _TregMatch(BaseModel):
+    email: str | None = None
+    first_name: str | None = None
+    last_name: str | None = None
+    verified: StrictBool | None = None
+
+
+class _TregResponse(BaseModel):
+    output: _TregMatch | None
+    metadata: Fields = Field(alias="_treg", default_factory=dict)
+
+
+async def prospect_email(
+    identity: Identity, linkedin_url: str, request_id: str
+) -> str | None:
+    async with asyncio.timeout(30), httpx.AsyncClient(timeout=30) as client:
+        response = await client.post(
+            "https://treg.to/call/treg.people.email.find:free",
+            headers={
+                "X-Treg-Token": os.environ["FIRST10_TREG_TOKEN"],
+                "Idempotency-Key": request_id,
+            },
+            json={"linkedin_url": linkedin_url},
+        )
+        response.raise_for_status()
+    result = _TregResponse.model_validate_json(response.content)
+    match = result.output
+    if (
+        not match
+        or not match.verified
+        or not match.email
+        or not match.first_name
+        or not match.last_name
+    ):
+        return None
+    # A separate verification verdict takes precedence over the finder.
+    check = result.metadata.get("verification")
+    if check is not None and (
+        not isinstance(check, dict)
+        or check.get("checked") is False
+        or check.get("verdict") != "valid"
+    ):
+        return None
+    email = match.email.lower()
+    if not EMAIL.fullmatch(email) or not _email(email, "treg"):
+        return None
+    domain = _domain("https://" + email.partition("@")[2])
+    if _same(f"{match.first_name} {match.last_name}", identity.name) and _owns(
+        identity.company, domain
+    ):
+        return email
+    return None
 
 
 async def identify(

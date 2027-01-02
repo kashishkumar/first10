@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { ArrowUpRight, ChevronDown, History, LoaderCircle, Radio } from "lucide-react";
-import { ContactLink, CopyButton, LeadCard } from "./lead";
+import { ArrowUpRight, ChevronDown, History, LoaderCircle, Mail, MapPin, Radio } from "lucide-react";
+import { lookupEmail } from "./session";
+import { CopyButton, LeadCard } from "./lead";
 import { groups, models, recommendation, type Group, type Prospect, type Run, type Segment } from "./research";
 
 function status(run: Run, previous: boolean) {
@@ -133,21 +134,71 @@ const month = new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric"
 
 function PersonFacts({ person }: { person: Prospect }) {
   const facts = [
-    person.location,
     person.since && `In role since ${month.format(new Date(`${person.since}-01T00:00:00Z`))}`,
     person.followers && `${Number(person.followers).toLocaleString("en-US")} LinkedIn followers`,
   ].filter(Boolean);
-  if (!facts.length) return null;
-  return <p className="mt-1 text-[12px] leading-snug text-muted-foreground">{facts.join(" · ")}</p>;
+  const place = person.location || (person.inferred_location && `${person.inferred_location} (inferred)`);
+  return <>
+    <p className="mt-2 flex items-start gap-1 text-[13px] leading-snug text-stone-700">
+      <MapPin size={14} aria-hidden="true" className="mt-0.5 shrink-0"/>
+      {place || "Location unavailable"}
+    </p>
+    {facts.length > 0 && <p className="mt-1 text-[12px] leading-snug text-muted-foreground">{facts.join(" · ")}</p>}
+  </>;
 }
 
-function Prospects({ people }: { people: Prospect[] }) {
+function WhyProspect({ segment }: { segment: Segment | undefined }) {
+  if (!segment) return null;
+  return <p className="mt-2 text-[12px] leading-snug text-stone-700">
+    <strong>Why this person?</strong> Their role may fit “{segment.buyer}”.
+    <span className="mt-1 block"><strong>Ask about</strong> · {segment.pain}</span>
+  </p>;
+}
+
+function LinkedInLink({ person }: { person: Prospect }) {
+  const label = `Contact ${person.name} on LinkedIn`;
+  return <a href={person.url} target="_blank" rel="noopener noreferrer"
+    aria-label={label} title={label} className="inline-flex size-9 items-center justify-center rounded-lg border bg-white text-[#0a66c2] hover:bg-muted">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+      <path d="M4.98 3.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5ZM3 9.75h4V21H3V9.75Zm6.5 0h3.8v1.55h.05c.53-.95 1.83-1.95 3.77-1.95 4 0 4.75 2.5 4.75 5.8V21h-4v-5.2c0-1.25-.03-2.85-1.8-2.85-1.8 0-2.07 1.35-2.07 2.75V21h-4V9.75Z"/>
+    </svg>
+  </a>;
+}
+
+function EmailLink({ id, ownerKey, person }: { id: string; ownerKey: string; person: Prospect }) {
+  const [state, setState] = useState<"idle" | "loading" | "missing" | "error" | { email: string }>("idle");
+  async function find() {
+    setState("loading");
+    try {
+      const email = await lookupEmail(id, ownerKey, person.url);
+      setState(email ? { email } : "missing");
+    } catch { setState("error"); }
+  }
+  if (typeof state === "object") return <a href={"mailto:" + encodeURIComponent(state.email).replace("%40", "@")}
+    className="inline-flex min-w-0 items-center gap-1.5 text-[13px] text-primary underline">
+    <Mail size={16} className="shrink-0"/><span className="break-all">{state.email}</span>
+  </a>;
+  if (state === "missing") return <span role="status" className="text-xs text-muted-foreground">
+    No verified email found
+  </span>;
+  if (state === "error") return <button type="button" onClick={() => { void find(); }} className="text-xs underline">
+    Retry email lookup
+  </button>;
+  const label = `Find verified work email for ${person.name}`;
+  return <button type="button" aria-label={label} title={label} onClick={() => { void find(); }}
+    disabled={state === "loading"} aria-busy={state === "loading"}
+    className="inline-flex size-9 items-center justify-center rounded-lg border bg-white hover:bg-muted">
+    {state === "loading" ? <LoaderCircle size={17} className="animate-spin"/> : <Mail size={17}/>}
+  </button>;
+}
+
+function Prospects({ people, run }: { people: Prospect[]; run: Run }) {
   if (!people.length) return null;
   return <section aria-labelledby="prospects" className="grid gap-3">
     <div>
       <h2 id="prospects" className="font-serif text-xl">People to contact</h2>
       <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
-        Their job fits these buyers. They haven’t shown any interest yet, so they aren’t scored or counted as leads.
+        Selected by job title. These profiles don’t count toward your scored leads.
       </p>
     </div>
     <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -156,8 +207,13 @@ function Prospects({ people }: { people: Prospect[] }) {
           <h3 className="leading-tight font-semibold">{person.name}</h3>
           <p className="mt-1 text-[13px] leading-snug text-stone-600">{person.headline}</p>
           <PersonFacts person={person}/>
+          <WhyProspect segment={run.profile?.segments.find(s => s.id === person.segment_id)}/>
         </div>
-        <ContactLink site="LinkedIn" href={person.url}/>
+        <div className="flex w-full items-center gap-2">
+          <LinkedInLink person={person}/>
+          {run.id && run.ownerKey && person.can_lookup_email &&
+            <EmailLink key={run.id} id={run.id} ownerKey={run.ownerKey} person={person}/>}
+        </div>
       </li>)}
     </ul>
   </section>;
@@ -185,7 +241,7 @@ function Leads({ run, previous }: { run: Run; previous: boolean }) {
       </div>
     </aside>
     <section aria-label="Ranked leads" className="grid min-w-0 gap-4">
-      <Prospects people={run.prospects.filter(person => !group || person.segment_id === filter)}/>
+      <Prospects run={run} people={run.prospects.filter(person => !group || person.segment_id === filter)}/>
       {visible.length > 0 && <h2 className="mt-2 font-serif text-xl">People who posted about this problem</h2>}
       {!visible.length && <Empty run={run} previous={previous}/>}
       {visible.map(item => <LeadCard key={item.source_url} item={item}

@@ -27,8 +27,8 @@ function event(type: string, data: unknown) {
   return "event: " + type + "\ndata: " + JSON.stringify(data) + "\n\n";
 }
 
-async function stream(page: Page, body: string) {
-  await page.route("**/research", route => route.fulfill({ json: { id: session.id }, headers }));
+async function stream(page: Page, body: string, owner_key?: string) {
+  await page.route("**/research", route => route.fulfill({ json: { id: session.id, owner_key }, headers }));
   await page.route("**/events", route => route.fulfill({ body, contentType: "text/event-stream", headers }));
   await page.goto(home);
   await page.getByText("Restaurant shifts").click();
@@ -71,6 +71,54 @@ test("stream, deduplicate and replay with no new searches", async ({ page }) => 
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(items[0]?.suggested_message);
   await page.getByRole("button", { name: "New search" }).click();
   await expect(page.getByRole("textbox")).toBeVisible();
+});
+
+test("shows reported, inferred and unavailable locations on distinct people", async ({ page }) => {
+  const person = { name: "Jane Doe", headline: "Owner", segment_id: "owner", url: "https://linkedin.com/in/example" };
+  await stream(page, event("progress", { profile: session.customer_profile })
+    + event("prospect", { ...person, location: "Penang, Malaysia" })
+    + event("prospect", { ...person, name: "Alex Doe", url: person.url + "2", inferred_location: "Paris, France" })
+    + event("prospect", { ...person, name: "Jo Doe", url: person.url + "3", since: "2025-19" })
+    + event("done", { status: "done" }));
+  await expect(page.getByText("Penang, Malaysia")).toBeVisible();
+  await expect(page.getByText("Paris, France (inferred)")).toBeVisible();
+  await expect(page.getByText("Location unavailable")).toBeVisible();
+  const card = page.getByRole("listitem").filter({ hasText: "Jane Doe" });
+  await expect(card).toContainText("Independent restaurant owner");
+  await expect(card).toContainText("Building the weekly schedule around changing availability");
+  const link = card.getByRole("link", { name: "Contact Jane Doe on LinkedIn" });
+  await expect(link).toHaveAttribute("href", person.url);
+  await expect(link.locator("svg")).toBeVisible();
+});
+
+test("only the initiating view can look up an eligible person's verified email", async ({ page }) => {
+  const person = { name: "Jane Doe", headline: "Owner", segment_id: "owner",
+    url: "https://linkedin.com/in/example", can_lookup_email: true };
+  const key = "live-test-key";
+  let calls = 0;
+  await page.route("**/research/*/email", route => {
+    calls++;
+    expect(route.request().headers().authorization).toBe("Bearer " + key);
+    expect(route.request().postDataJSON()).toEqual({ url: person.url });
+    if (calls === 1) return route.fulfill({ status: 503, headers });
+    return route.fulfill({ json: { email: "jane@diner.test" }, headers });
+  });
+  await stream(page, event("prospect", person) + event("done", { status: "done" }), key);
+  const button = page.getByRole("button", { name: /Find verified work email/ });
+  await expect(button).toBeVisible();
+  expect(page.url()).not.toContain(key);
+  expect(calls).toBe(0);
+  await button.click();
+  await page.getByRole("button", { name: "Retry email lookup" }).click();
+  await expect(page.getByRole("link", { name: "jane@diner.test" })).toHaveAttribute("href", "mailto:jane@diner.test");
+  await page.route("**/research/" + session.id, route => route.fulfill({
+    json: { ...session, research_plan: { prospects: [person] }, owner_key: key }, headers,
+  }));
+  await page.reload();
+  await expect(page.getByText("Jane Doe")).toBeVisible();
+  await expect(button).toHaveCount(0);
+  await expect(page.locator('a[href^="mailto:"]')).toHaveCount(0);
+  expect(calls).toBe(2);
 });
 
 test("empty completed run differs from failed search", async ({ page }) => {
