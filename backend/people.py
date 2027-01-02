@@ -606,7 +606,7 @@ async def prospect_email(
         return None
     # A separate verification verdict takes precedence over the finder.
     check = result.metadata.get("verification")
-    if check is not None and (
+    if "verification" in result.metadata and (
         not isinstance(check, dict)
         or check.get("checked") is not True
         or check.get("verdict") != "valid"

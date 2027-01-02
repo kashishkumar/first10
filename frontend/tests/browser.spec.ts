@@ -121,6 +121,16 @@ test("only the initiating view can look up an eligible person's verified email",
   expect(calls).toBe(2);
 });
 
+test("expired email access cannot be retried", async ({ page }) => {
+  const person = { name: "Jane Doe", headline: "Owner", segment_id: "owner",
+    url: "https://linkedin.com/in/example", can_lookup_email: true };
+  await page.route("**/research/*/email", route => route.fulfill({ status: 404, headers }));
+  await stream(page, event("prospect", person) + event("done", { status: "done" }), "test-key");
+  await page.getByRole("button", { name: /Find verified work email/ }).click();
+  await expect(page.getByText("Email lookup expired")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry email lookup" })).toHaveCount(0);
+});
+
 test("empty completed run differs from failed search", async ({ page }) => {
   await stream(page, event("done", { status: "done" }));
   await expect(page.getByText("No matches yet")).toBeVisible();

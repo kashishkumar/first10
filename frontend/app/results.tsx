@@ -166,20 +166,22 @@ function LinkedInLink({ person }: { person: Prospect }) {
 }
 
 function EmailLink({ id, ownerKey, person }: { id: string; ownerKey: string; person: Prospect }) {
-  const [state, setState] = useState<"idle" | "loading" | "missing" | "error" | { email: string }>("idle");
+  const [state, setState] = useState<"idle" | "loading" | "missing" | "expired" | "error" | { email: string }>("idle");
   async function find() {
     setState("loading");
     try {
       const email = await lookupEmail(id, ownerKey, person.url);
       setState(email ? { email } : "missing");
-    } catch { setState("error"); }
+    } catch (error) {
+      setState(error instanceof Error && (error.cause === 404 || error.cause === 403) ? "expired" : "error");
+    }
   }
   if (typeof state === "object") return <a href={"mailto:" + encodeURIComponent(state.email).replace("%40", "@")}
     className="inline-flex min-w-0 items-center gap-1.5 text-[13px] text-primary underline">
     <Mail size={16} className="shrink-0"/><span className="break-all">{state.email}</span>
   </a>;
-  if (state === "missing") return <span role="status" className="text-xs text-muted-foreground">
-    No verified email found
+  if (state === "missing" || state === "expired") return <span role="status" className="text-xs text-muted-foreground">
+    {state === "expired" ? "Email lookup expired" : "No verified email found"}
   </span>;
   if (state === "error") return <button type="button" onClick={() => { void find(); }} className="text-xs underline">
     Retry email lookup

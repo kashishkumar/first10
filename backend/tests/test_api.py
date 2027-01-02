@@ -474,6 +474,8 @@ async def test_work_email_requires_verified_name_and_employer(
         assert await people.prospect_email(identity, profile, "retry-id") is None
     result.update(output=match, _treg={"verification": {"verdict": "catch_all"}})
     assert await people.prospect_email(identity, profile, "retry-id") is None
+    result.update(_treg={"verification": None})
+    assert await people.prospect_email(identity, profile, "retry-id") is None
     for checked in (False, "false", "true", None, 0, 1):
         result.update(_treg={"verification": {"verdict": "valid", "checked": checked}})
         assert await people.prospect_email(identity, profile, "retry-id") is None

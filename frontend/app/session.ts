@@ -16,7 +16,8 @@ async function request(path: string, init: RequestInit, timeout = 15000): Promis
   const response = await fetch(endpoint + "/research" + path, {
     ...init, cache: "no-store", signal: AbortSignal.timeout(timeout),
   });
-  if (!response.ok) throw new Error(failures.get(response.status) ?? "Research is unavailable. Try again later.");
+  if (!response.ok) throw new Error(failures.get(response.status) ?? "Research is unavailable. Try again later.",
+    { cause: response.status });
   return response.json();
 }
 
@@ -95,13 +96,11 @@ export function useResearch() {
     let ignore = false;
     const id = new URLSearchParams(location.search).get("run");
     if (id !== null) {
-      void Promise.resolve().then(async () => {
+      void Promise.resolve().then(() => {
         if (ignore) return;
         setView({ kind: "loading" });
-        const result = await replay(id);
-        if (!ignore) setView(result);
-      })
-        .catch((error: unknown) => { if (!ignore) setView({ kind: "error", message: failure(error) }); });
+        return replay(id).then(result => { if (!ignore) setView(result); });
+      }).catch((error: unknown) => { if (!ignore) setView({ kind: "error", message: failure(error) }); });
     }
     return () => { ignore = true; active.current = false; close.current?.(); };
   }, []);
