@@ -95,10 +95,12 @@ export function useResearch() {
     let ignore = false;
     const id = new URLSearchParams(location.search).get("run");
     if (id !== null) {
-      void Promise.resolve().then(() => {
-        if (!ignore) setView({ kind: "loading" });
-        return replay(id);
-      }).then(result => { if (!ignore) setView(result); })
+      void Promise.resolve().then(async () => {
+        if (ignore) return;
+        setView({ kind: "loading" });
+        const result = await replay(id);
+        if (!ignore) setView(result);
+      })
         .catch((error: unknown) => { if (!ignore) setView({ kind: "error", message: failure(error) }); });
     }
     return () => { ignore = true; active.current = false; close.current?.(); };
